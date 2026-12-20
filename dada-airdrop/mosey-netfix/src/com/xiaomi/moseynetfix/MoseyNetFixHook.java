@@ -101,17 +101,17 @@ public class MoseyNetFixHook implements IXposedHookLoadPackage {
      * Returns true when STA Wi-Fi (wlan0) is associated on a channel where WCN7851
      * runs AWDL concurrently without single-MAC channel conflict:
      * - 5 GHz upper UNII-3 80 MHz block (Ch 149..165, 5735..5835 MHz) -> same 80 MHz radio block as AWDL Ch 149
-     * - 5 GHz UNII-1 80 MHz block (Ch 36..48, 5170..5250 MHz) -> same 80 MHz radio block as AWDL Ch 44
-     * - 2.4 GHz social channel 6 (2437 MHz), or 2.4 GHz STA with 5 GHz DBS
+     * - 2.4 GHz social channel 6 (2437 MHz)
+     *
+     * Note: Because getCountryCode() is forced to "CN", AWDL only uses Ch 149 (5745 MHz) on 5 GHz
+     * and never Ch 44 (5220 MHz). Keeping wlan0 on UNII-1 (5170..5250 MHz) forces 5 GHz MCC
+     * time-slicing between Ch 44 and Ch 149, causing severe throughput drops and stalls.
      */
     private static boolean isSameChannelCoexistSafe(int freqMhz) {
         if (freqMhz == 2437) {
             return true;
         }
         if (freqMhz >= 5735 && freqMhz <= 5835) {
-            return true;
-        }
-        if (freqMhz >= 5170 && freqMhz <= 5250) {
             return true;
         }
         return false;

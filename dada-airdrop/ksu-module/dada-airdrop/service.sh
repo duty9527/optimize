@@ -63,10 +63,12 @@ if [ ! -e /sys/module/qca_cld3_peach_v2/parameters/awdl_status ]; then
     fi
     if [ ! -d /sys/module/qca_cld3_peach_v2 ]; then
         if insmod "$AWDL_KO" \
-            awdl_peer_enable=1 awdl_peer_assoc=0 awdl_addba_enable=0 \
-            awdl_amsdu=0 awdl_amsdu_cap=1 awdl_phy=0 awdl_bw_tx=20 \
-            awdl_nss=1 awdl_mcs=0 awdl_wondertap_apply_rate=0 2>>"$LOGFILE"; then
-            log "insmod $AWDL_KO OK (119O dynamic-peer legacy, no SW A-MSDU)"
+            awdl_peer_enable=1 awdl_peer_assoc=1 awdl_addba_enable=0 \
+            awdl_amsdu=2 awdl_amsdu_max=3 awdl_amsdu_bytes=3839 \
+            awdl_amsdu_cap=1 awdl_ampdu_cap=0 \
+            awdl_phy=3 awdl_bw_tx=40 awdl_nss=2 awdl_mcs=9 awdl_mcs_fallback=1 \
+            awdl_rate_mbps=54 awdl_wondertap_apply_rate=0 2>>"$LOGFILE"; then
+            log "insmod $AWDL_KO OK (119O VHT 40MHz 2SS MCS9 + 3x 3839B A-MSDU + peer_assoc, no ADDBA)"
         else
             log "ERROR: insmod $AWDL_KO failed; restoring stock module"
             [ -f "$STOCK_KO" ] && insmod "$STOCK_KO" 2>>"$LOGFILE" || true
@@ -171,6 +173,61 @@ log "IPv6 VPN bypass rules configured"
 ) </dev/null >/dev/null 2>>"$LOGFILE" &
 
 # 7. Wait for FBE user 0 unlock, then ensure GMS Phenotype Flag 45704091 is enabled (idempotent)
+# Atomically replace the snapshot BEFORE restarting GMS to avoid a respawn race.
+ensure_nearby_flag() {
+    reason="$1"
+    [ -x "$NEARBY_FLAG" ] && [ -n "$SNAP" ] && [ -f "$SNAP" ] || return 1
+    attempt=0
+    patched=1
+    while [ "$attempt" -lt 2 ]; do
+        STATUS="$("$NEARBY_FLAG" --status "$SNAP" 2>/dev/null || echo error)"
+        if [ "$STATUS" = "enabled" ]; then
+            if [ "$attempt" -eq 0 ]; then
+                log "GMS Phenotype Flag 45704091 status=enabled ($reason)"
+                return 1
+            fi
+            return 0
+        fi
+        if [ "$STATUS" = "error" ]; then
+            log "ERROR: nearby-flag --status failed ($reason, attempt=$attempt)"
+            return 1
+        fi
+        log "GMS Phenotype Flag 45704091 status=$STATUS ($reason, attempt=$attempt), patching atomically..."
+        STAGE="${SNAP}.dada.tmp.$$"
+        OWNER="$(stat -c '%u:%g' "$SNAP")"
+        MODE="$(stat -c '%a' "$SNAP")"
+        CTX="$(stat -c '%C' "$SNAP")"
+        if "$NEARBY_FLAG" "$SNAP" "$STAGE" 2>>"$LOGFILE"; then
+            chown "$OWNER" "$STAGE" 2>/dev/null || true
+            chmod "$MODE" "$STAGE" 2>/dev/null || true
+            chcon "$CTX" "$STAGE" 2>/dev/null || true
+            if mv -f "$STAGE" "$SNAP" 2>>"$LOGFILE"; then
+                patched=0
+                NEW_STATUS="$("$NEARBY_FLAG" --status "$SNAP" 2>/dev/null || echo error)"
+                log "GMS Phenotype Flag 45704091 staged+moved -> $NEW_STATUS ($reason); restarting GMS"
+                am force-stop com.google.android.gms 2>/dev/null || true
+                /system/bin/sleep 2
+                CHECK_STATUS="$("$NEARBY_FLAG" --status "$SNAP" 2>/dev/null || echo error)"
+                if [ "$CHECK_STATUS" = "enabled" ]; then
+                    log "GMS Phenotype Flag 45704091 verified enabled after GMS restart ($reason)"
+                    return 0
+                fi
+                log "WARN: GMS Phenotype Flag 45704091 reverted to $CHECK_STATUS during shutdown ($reason); retrying"
+            else
+                rm -f "$STAGE"
+                log "ERROR: atomic mv failed for $SNAP ($reason)"
+                return 1
+            fi
+        else
+            rm -f "$STAGE"
+            log "ERROR: nearby-flag failed to patch snapshot ($reason)"
+            return 1
+        fi
+        attempt=$((attempt + 1))
+    done
+    return "$patched"
+}
+
 i=0
 SNAP=""
 while [ "$i" -lt 600 ]; do
@@ -180,26 +237,28 @@ while [ "$i" -lt 600 ]; do
     /system/bin/sleep 2
 done
 if [ -x "$NEARBY_FLAG" ] && [ -n "$SNAP" ] && [ -f "$SNAP" ]; then
-    STATUS="$("$NEARBY_FLAG" --status "$SNAP" 2>/dev/null || echo error)"
-    log "GMS Phenotype Flag 45704091 status=$STATUS snap=$SNAP (after ${i}x2s unlock wait)"
-    if [ "$STATUS" != "enabled" ] && [ "$STATUS" != "error" ]; then
-        TMP_SNAP="$LOGDIR/snap.new.pb"
-        OWNER="$(stat -c '%u:%g' "$SNAP")"
-        MODE="$(stat -c '%a' "$SNAP")"
-        CTX="$(stat -c '%C' "$SNAP")"
-        if "$NEARBY_FLAG" "$SNAP" "$TMP_SNAP" 2>>"$LOGFILE"; then
-            am force-stop com.google.android.gms 2>/dev/null || true
-            /system/bin/sleep 2
-            cp "$TMP_SNAP" "$SNAP"
-            chown "$OWNER" "$SNAP"
-            chmod "$MODE" "$SNAP"
-            chcon "$CTX" "$SNAP" 2>/dev/null || true
-            rm -f "$TMP_SNAP"
-            NEW_STATUS="$("$NEARBY_FLAG" --status "$SNAP" 2>/dev/null || echo error)"
-            log "GMS Phenotype Flag 45704091 updated -> $NEW_STATUS"
-        else
-            log "ERROR: nearby-flag failed to patch snapshot"
-        fi
+    log "Found GMS phenotype snapshot $SNAP (after ${i}x2s unlock wait)"
+    ensure_nearby_flag "boot" || true
+
+    # Watch snapshot directory for future GMS Phenotype re-syncs (moved in / closed writable)
+    if [ -x /system/bin/inotifyd ]; then
+        SNAP_DIR="$(dirname "$SNAP")"
+        SNAP_BASE="$(basename "$SNAP")"
+        (
+            LAST_PATCH=0
+            /system/bin/inotifyd - "$SNAP_DIR:mw" | while read -r _ev _dir _name; do
+                [ "$_name" = "$SNAP_BASE" ] || continue
+                /system/bin/sleep 1
+                NOW="$(/system/bin/date +%s 2>/dev/null || echo 0)"
+                if [ "$LAST_PATCH" -gt 0 ] && [ "$NOW" -gt 0 ] && [ $((NOW - LAST_PATCH)) -lt 60 ]; then
+                    continue
+                fi
+                if ensure_nearby_flag "phenotype-watch"; then
+                    LAST_PATCH="$NOW"
+                fi
+            done
+        ) </dev/null >/dev/null 2>>"$LOGFILE" &
+        log "Started inotifyd watcher for $SNAP"
     fi
 else
     log "WARN: GMS phenotype snapshot not found or nearby-flag missing"
