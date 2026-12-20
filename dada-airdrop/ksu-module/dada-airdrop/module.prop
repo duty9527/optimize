@@ -1,0 +1,6 @@
+id=dada-airdrop
+name=Quick Share <-> AirDrop (Xiaomi 15)
+version=v1.0.0-dada
+versionCode=100
+author=ported for dada (SM8750/WCN7851)
+description=Concurrent WCN7851 AWDL + AOSP wonder.ko + Google Mosey Quick Share <-> Apple AirDrop bridge for Xiaomi 15 (dada, HyperOS 4.0.8.0.XOCEUXM, kernel 6.6.118-android15-8)

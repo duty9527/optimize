@@ -1,0 +1,53 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+
+# Nested upstream git clones (re-cloneable, see README)
+/aosp-wonder/
+/dada-airdrop/ref-aotian/
+
+# Build workspaces & large data
+/dada-airdrop/work/
+/extracted/
+/backups/
+
+# Compiled / proprietary binaries
+*.ko
+*.o
+*.cmd
+*.mod
+*.mod.c
+*.symvers
+*.order
+*.apk
+*.idsig
+*.zip
+*.img
+*.jar
+*.tar.gz
+*.mpp
+*.keystore
+
+# Native prebuilt binary (source lives in ref-aotian/native/nearby-flag.c)
+/dada-airdrop/ksu-module/dada-airdrop/bin/nearby-flag
+
+# device-meta: keep config.gz / Module.symvers / ABI json, drop large images & kos
+/dada-airdrop/device-meta/*.img
+/dada-airdrop/device-meta/*.ko
+/dada-airdrop/device-meta/dep_kos/
+!dada-airdrop/device-meta/Module.symvers
+
+# gboard-build: keep README/rebuild.sh/SHA256SUMS/patch-result.json, drop binaries
+/gboard-build/*.apk
+/gboard-build/*.jar
+/gboard-build/*.tar.gz
+/gboard-build/jdk-*/
+/gboard-build/morphe-data/
+/gboard-build/*.mpp
+
+# Build output dirs
+build/
+out/
