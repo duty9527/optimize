@@ -11,6 +11,7 @@
 | 2026-10-10 | 备份关键分区脚本 `backup-critical-partitions.sh`；提取 HyperOS 系统镜像（os4-cn / os4-eea） | 完成 |
 | 2026-10-15 | 首次分区备份输出 | 完成 |
 | 2026-12-18 | **dada-airdrop**：从小米 17 Pro Max（`popsicle`）参考实现移植快传 <-> AirDrop 互通 | 进行中（见下） |
+| 2026-12-21 | **dada-airdrop**：修复 WCN7851 Peach v2 RX multi-buffer `phy_ppdu_id=0` 卡顿根因及 `PF_PACKET` TX 队满 EAGAIN，部署最终 `.ko` 与 `service.sh` | 完成并实测验收 |
 
 ## dada-airdrop 移植进展（2026-12-18）
 
@@ -33,12 +34,14 @@
 
 ### 关键调参状态（service.sh insmod 参数）
 
-当前已固化 **VHT 40 MHz 2SS MCS9 + 3x 3839B 驱动侧 A-MSDU + 动态 peer_assoc（关闭 ADDBA / AMPDU 声明）** 稳定高速配置（2026-12-20）：
+当前已固化 **VHT 40 MHz 2SS MCS9 + 3x 3839B 驱动侧 A-MSDU + 动态 peer_assoc（关闭 ADDBA / AMPDU 声明）+ `tx_capacity=1024` + `hw_tsf=1` + `rx_mon_filter=1`** 稳定高速配置（2026-12-21）：
 
 ```
 awdl_peer_enable=1 awdl_peer_assoc=1 awdl_addba_enable=0
 awdl_amsdu=2 awdl_amsdu_max=3 awdl_amsdu_bytes=3839
 awdl_amsdu_cap=1 awdl_ampdu_cap=0
+awdl_tx_capacity=1024 awdl_hw_tsf=1 awdl_rx_mon_filter=1
+awdl_addba_resp_mode=0
 awdl_phy=3 awdl_bw_tx=40 awdl_nss=2 awdl_mcs=9 awdl_mcs_fallback=1
 awdl_rate_mbps=54 awdl_wondertap_apply_rate=0
 ```
@@ -49,7 +52,7 @@ awdl_rate_mbps=54 awdl_wondertap_apply_rate=0
 
 - [x] **119O FW/Mac 丢弃 7KB A-MSDU 帧（已绕过）**：`MoseyNetFix` 继续强制 `daemon_amsdu=false`；改为驱动侧 `awdl_amsdu=2`（7935B）配合 `awdl_peer_assoc=1` + VHT 40 MHz 2SS MCS9 后，`119O` FW 实测 `disc=+0`、`noack=0.99%` 零丢弃。
 - [x] **高速率 A-MSDU 路径已启用（2026-12-20）**：安卓 → iPhone TX 实测 **1.80–1.95 MB/s**；iPhone → 安卓 RX 稳定在 **1.6–1.7 MB/s**（受限于 `119O` FW `WMI_ADDBA_SET_RESP` 返回 `setresp=16` / `E_NOSUPPORT` 及对端 AWDL 时隙占空比）。
-- [ ] **`MoseyNetFix` APK 待重编安装**：源码 `MoseyNetFixHook.java` 已移除 `5170..5250 MHz`（Ch 44）同信道误判，因 Linux 端无 JDK/Android SDK 与原签名 keystore，需回 Mac 用原 keystore 重新编译覆盖安装。
+- [x] **`MoseyNetFix` APK 已重编安装（2026-12-21）**：已使用原签名 keystore（备份至 `dada-airdrop/mosey-netfix/debug.keystore`）在 Mac 重编 `MoseyNetFix-v1.8.apk`（SHA-256 `c48e333875b237f221792091c614e248a77bd976c33ea7907d8a5f5361ca7aec`）并 `adb install -r` 覆盖安装，保留 LSPosed 作用域，已生效。
 - [ ] GboardWu 输入法实际增强功能尚未在真机完整验证。
 
 ## 当前问题（2026-12-20）
@@ -84,7 +87,7 @@ awdl_rate_mbps=54 awdl_wondertap_apply_rate=0
 **本次改动文件（3 个）：**
 1. `PROGRESS.md` — 本次排查、测速与后续清单。
 2. `dada-airdrop/ksu-module/dada-airdrop/service.sh` — **已同步部署到手机** `/data/adb/modules/dada-airdrop/service.sh`（MD5 `7ff7eb793e57b9ef471b3ef694650951`），无需重复推送（如从 Mac 拉取仓库后再次修改才需重推）。
-3. `dada-airdrop/mosey-netfix/src/com/xiaomi/moseynetfix/MoseyNetFixHook.java` — **仅改了源码，尚未重编安装 APK**（移除了 `5170..5250 MHz` / Ch 44 同信道误判）。
+3. `dada-airdrop/mosey-netfix/src/com/xiaomi/moseynetfix/MoseyNetFixHook.java` — **已于 Mac 重编 `MoseyNetFix-v1.8.apk` 并覆盖安装到手机**（移除了 `5170..5250 MHz` / Ch 44 同信道误判）。
 
 **在 Mac 上重编并覆盖安装 `MoseyNetFix`（保留 LSPosed 作用域）：**
 > 注意：`build.sh` 开头会执行 `rm -rf "$BUILD"`！若原签名 keystore 就在 `build/debug.keystore`，**务必先备份到 `build/` 外再构建**，否则重新生成 keystore 会导致签名不一致、被迫卸载并清空 LSPosed 作用域。
@@ -112,3 +115,13 @@ adb shell "su -c '
 # 传完一笔看 disc / noack（确认稳定后再改 service.sh 并推送）
 adb shell "su -c 'cat /sys/module/qca_cld3_peach_v2/parameters/awdl_status'"
 ```
+
+### WCN7851 Peach v2 RX `phy_ppdu_id=0` 与 TX 队列根因修复（2026-12-21）
+
+- **根因 1（RX 12.37s 周期卡顿，`0.46 MB/s`）**：Peach v2 Monitor 启用 `DP_RX_BUFFER_OPTIMIZATION`（单 buffer 1664B）与紧凑 TLV，多 buffer A-MSDU 的 `rx_msdu_end_compact` 仅写入末 buffer，首 buffer `phy_ppdu_id=0`；`hal_rx_hw_desc_get_ppduid_get_peach()` 未回退读取 `reo_entrance_ring->phy_ppdu_id`，导致 16-bit 空间约 69.5% 窗口内触发 `dp_rx_mon_mpdu_pop()` 停顿 16 PPDU/帧。已修复 `hal_peach.c`、`dp_rx_mon_dest_1.0.c`、`dp_rx_mon_1.0.h` 并新增只读 `awdl_mon_diag` 诊断参数（零新增外部符号）。
+- **根因 2（TX `PcapError("send: Try again")` 与队列抖动，`1.08 MB/s`）**：在 `wma_awdl_bridge_xmit()` 中 `kzalloc` 后调用 `skb_orphan(skb)` 立即释放 `mosey_server` 的 `PF_PACKET` `sk_wmem_alloc`（无需改动全局 `wmem_default=229376`）；默认 `awdl_tx_capacity` 提至 `1024`，唤醒阈值由 `cap/2` 调为 `cap*3/4`，非 QoS MGMT/Action 预留 `+32` 余量。
+- **构建与部署**：最终 `qca_cld3_peach_v2.ko` SHA-256 `8492058f79717a49324a74ef49bf4e8f032b0d35dce6bea25d878d3635abbab4`（11/11 ABI 检查全通过），已部署至 `/data/adb/modules/dada-airdrop/modules/qca_cld3_peach_v2-awdl.ko` 并完成热替换在线运行；`service.sh` 同步更新推送。
+- **A/B 实测对比（全部在系统默认 `wmem_default=229376` 下，16 MB 双向基准）**：
+  - RX（Mac → 小米 15）：`0.46 MB/s`（最大卡顿 `12.37s`，`ppdu_mismatch=5105 / ppdu_skip=42`）→ **`1.43–2.87 MB/s`**（最大卡顿 `0.18–0.62s`，`ppdu_from_reo=100%`，`ppdu_skip=0`，峰值 16 MB 5.58s = `2.87 MB/s`）。
+  - TX（小米 15 → Mac）：`1.08 MB/s`（最大卡顿 `2.56s`，`PcapError/Try again` + `Failed to queue=276`）→ **`1.66–1.71 MB/s`**（最大卡顿 `0.12–0.84s`，`PcapError=0`、`Failed to queue=0`、`Bizarre=0`、`disc=0`）。
+- **参数说明**：`awdl_addba_resp_mode=0` 为默认（`mode=1` 拒绝 ADDBA 实测均速相近且可运行时热切，`mode=2` 已废弃因 119O 不发 HW BA）；`service.sh` 保留 `3x 3839B` 兼顾 Ch 149 Wi-Fi 7 MLO 并发稳定（无 MLO 并发时可按需调至 `7x 7935B`）。

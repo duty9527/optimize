@@ -7,11 +7,22 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD="${BUILD_DIR:-$DIR/build}"
 OUT_APK="${1:-$BUILD/MoseyNetFix-v1.2.apk}"
+if [ ! -f "$DIR/debug.keystore" ] && [ -f "$BUILD/debug.keystore" ]; then
+    mv "$BUILD/debug.keystore" "$DIR/debug.keystore"
+fi
 rm -rf "$BUILD"
 mkdir -p "$BUILD"/{stub-classes,classes,dex,res-flat}
 
 # Auto-detect toolchain mode
-SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}}"
+if [ -n "${ANDROID_SDK_ROOT:-}" ]; then
+    SDK_ROOT="$ANDROID_SDK_ROOT"
+elif [ -n "${ANDROID_HOME:-}" ]; then
+    SDK_ROOT="$ANDROID_HOME"
+elif [ -d "$HOME/Library/Android/sdk" ]; then
+    SDK_ROOT="$HOME/Library/Android/sdk"
+else
+    SDK_ROOT="/opt/homebrew/share/android-commandlinetools"
+fi
 BUILD_TOOLS="${BUILD_TOOLS:-$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)}"
 SDK_ANDROID_JAR="${ANDROID_JAR:-$(ls -d "$SDK_ROOT"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n 1 || true)}"
 
@@ -73,7 +84,7 @@ cp "$BUILD/unsigned.apk" "$BUILD/with-dex.apk"
 "$ZIPALIGN" -f 4 "$BUILD/with-dex.apk" "$BUILD/aligned.apk"
 
 # 4. Sign APK (uses user KEYSTORE or generates a local keystore)
-KEYSTORE="${KEYSTORE:-$BUILD/debug.keystore}"
+KEYSTORE="${KEYSTORE:-$DIR/debug.keystore}"
 if [ ! -f "$KEYSTORE" ]; then
     keytool -genkeypair -v -keystore "$KEYSTORE" \
         -storepass android -keypass android -alias androiddebugkey \

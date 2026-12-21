@@ -10,11 +10,32 @@ STOCK_KO="/vendor_dlkm/lib/modules/qca_cld3_peach_v2.ko"
 NEARBY_FLAG="$MODDIR/bin/nearby-flag"
 MOSEY_SVC="com.google.android.moseyservice.IMoseyService/default"
 CRASH_MARK="$STATE/boot_in_progress"
+NEIGH_PID="$STATE/neigh_watch.pid"
+PHENOTYPE_PID="$STATE/phenotype_watch.pid"
 
 mkdir -p "$LOGDIR" "$STATE" 2>/dev/null
 chmod 0700 "$LOGDIR" 2>/dev/null
 ts() { /system/bin/date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo ts; }
 log() { echo "$(ts) [dada-airdrop] $*" >> "$LOGFILE"; }
+
+stop_watcher() {
+    pidfile="$1"
+    [ -f "$pidfile" ] || return 0
+    oldpid="$(cat "$pidfile" 2>/dev/null || true)"
+    rm -f "$pidfile"
+    case "$oldpid" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    for st in /proc/[0-9]*/status; do
+        [ -r "$st" ] || continue
+        if grep -q "^PPid:[[:space:]]*${oldpid}$" "$st" 2>/dev/null; then
+            cpid="${st#/proc/}"
+            cpid="${cpid%/status}"
+            kill "$cpid" 2>/dev/null || true
+        fi
+    done
+    kill "$oldpid" 2>/dev/null || true
+}
 
 log "=== service.sh starting (MODDIR=$MODDIR) ==="
 
@@ -66,9 +87,11 @@ if [ ! -e /sys/module/qca_cld3_peach_v2/parameters/awdl_status ]; then
             awdl_peer_enable=1 awdl_peer_assoc=1 awdl_addba_enable=0 \
             awdl_amsdu=2 awdl_amsdu_max=3 awdl_amsdu_bytes=3839 \
             awdl_amsdu_cap=1 awdl_ampdu_cap=0 \
+            awdl_tx_capacity=1024 awdl_hw_tsf=1 awdl_rx_mon_filter=1 \
+            awdl_addba_resp_mode=0 \
             awdl_phy=3 awdl_bw_tx=40 awdl_nss=2 awdl_mcs=9 awdl_mcs_fallback=1 \
             awdl_rate_mbps=54 awdl_wondertap_apply_rate=0 2>>"$LOGFILE"; then
-            log "insmod $AWDL_KO OK (119O VHT 40MHz 2SS MCS9 + 3x 3839B A-MSDU + peer_assoc, no ADDBA)"
+            log "insmod $AWDL_KO OK (119O VHT 40MHz 2SS MCS9 + 3x 3839B A-MSDU + peer_assoc + hw_tsf + rx_mon_filter + tx_cap=1024)"
         else
             log "ERROR: insmod $AWDL_KO failed; restoring stock module"
             [ -f "$STOCK_KO" ] && insmod "$STOCK_KO" 2>>"$LOGFILE" || true
@@ -155,22 +178,30 @@ log "IPv6 VPN bypass rules configured"
         rm -f "$CRASH_MARK"
         log "Boot stable marker cleared after 90s (AWDL modules resident)"
     fi
-) &
+) </dev/null >/dev/null 2>&1 &
 
 # 119O discards AWDL advertisements until the first unicast creates a peer.
 # Only use a link-local neighbor already registered by Mosey on its own TAP.
+stop_watcher "$NEIGH_PID"
 (
     /system/bin/ip -6 monitor neigh | while read -r addr dev iface attrs; do
         case "$addr $dev $iface $attrs" in
             fe80:*" dev mosey0 lladdr "*PERMANENT*) ;;
             *) continue ;;
         esac
+        [ -d /sys/class/net/mosey0 ] || continue
         read -r stats < /sys/module/qca_cld3_peach_v2/parameters/awdl_tx_stats || continue
         case " $stats " in
-            *" peer=0 "*) /system/bin/ping6 -c 1 -W 1 "$addr%mosey0" ;;
+            *" peer=0 "*)
+                /system/bin/ping6 -c 1 -W 1 "$addr%mosey0" >/dev/null 2>&1 || {
+                    /system/bin/sleep 1
+                    [ -d /sys/class/net/mosey0 ] && /system/bin/ping6 -c 1 -W 1 "$addr%mosey0" >/dev/null 2>&1 || true
+                }
+                ;;
         esac
     done
 ) </dev/null >/dev/null 2>>"$LOGFILE" &
+echo "$!" > "$NEIGH_PID"
 
 # 7. Wait for FBE user 0 unlock, then ensure GMS Phenotype Flag 45704091 is enabled (idempotent)
 # Atomically replace the snapshot BEFORE restarting GMS to avoid a respawn race.
@@ -244,6 +275,7 @@ if [ -x "$NEARBY_FLAG" ] && [ -n "$SNAP" ] && [ -f "$SNAP" ]; then
     if [ -x /system/bin/inotifyd ]; then
         SNAP_DIR="$(dirname "$SNAP")"
         SNAP_BASE="$(basename "$SNAP")"
+        stop_watcher "$PHENOTYPE_PID"
         (
             LAST_PATCH=0
             /system/bin/inotifyd - "$SNAP_DIR:mw" | while read -r _ev _dir _name; do
@@ -258,6 +290,7 @@ if [ -x "$NEARBY_FLAG" ] && [ -n "$SNAP" ] && [ -f "$SNAP" ]; then
                 fi
             done
         ) </dev/null >/dev/null 2>>"$LOGFILE" &
+        echo "$!" > "$PHENOTYPE_PID"
         log "Started inotifyd watcher for $SNAP"
     fi
 else
