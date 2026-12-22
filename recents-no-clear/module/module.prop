@@ -1,0 +1,6 @@
+id=recents-no-clear
+name=HyperOS 4 Recents No Clear Button
+version=v1.0.0
+versionCode=100
+author=dada
+description=Removes the bottom Clear All button in HyperOS 4 Recents (com.miui.home 801029248) via patched libapp.so overlay with automatic APK SHA-256 safety guard.
