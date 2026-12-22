@@ -12,6 +12,10 @@
 | 2026-10-15 | 首次分区备份输出 | 完成 |
 | 2026-12-18 | **dada-airdrop**：从小米 17 Pro Max（`popsicle`）参考实现移植快传 <-> AirDrop 互通 | 进行中（见下） |
 | 2026-12-21 | **dada-airdrop**：修复 WCN7851 Peach v2 RX multi-buffer `phy_ppdu_id=0` 卡顿根因及 `PF_PACKET` TX 队满 EAGAIN，部署最终 `.ko` 与 `service.sh` | 完成并实测验收 |
+| 2026-12-22 | **全机优化与规范落地**：GKD 订阅切换至 `id667` v668 + Root 模式分层调优；全机清零 `incremental-fs`（重装 `MoseyNetFix`、`MiPush`、`HyperOSTopResumedFix` v1.1 落盘 `f2fs`）；清理 `/data/local/tmp` 402MB（含 `frida-server`）与 3 个 LinkSheet 测试包；优化国内 `captive_portal`、隐私广告、后台限制与动画；落地 [`AGENTS.md`](AGENTS.md) | 已完成 |
+| 2026-12-22 | **`altdb` 纯 USB ADB 切换与去开发者选项**：热安装 `altdb v0.4.0`，预置本机公钥并配置仅 USB 模式（`usb: "always"`、`mdns_enabled: false`、`interfaces: ["usb-only"]`），卸载「我不是开发者」（`top.ltfan.notdeveloper`），关闭原生 `adb_enabled` 与 `development_settings_enabled`；Mac 侧持久化 `ADB_LIBUSB=1` 规避 IOKit 清管道竞态，实测 `adb devices`/`shell`/`push`/`pull` 与稳定性通过 | 已完成并实测验收 |
+| 2026-12-22 | **`recents-no-clear` 去除多任务底部「全部关闭」按钮**：反汇编 `com.miui.home`（`801029248`）Flutter AOT `libapp.so`，定点修补 2 处函数入口（共 16 字节），通过 KernelSU `meta-overlayfs` 挂载至 `/product/priv-app/MiuiHome/lib/arm64/libapp.so`（不改动 APK 与 v3 签名），附开机 SHA-256 自动防变砖禁用保护 | 已完成并实测验收 |
+| 2026-12-22 | **`enco-x-hyperos` 初代 OPPO Enco X 系统级控制适配**：真机实测 `061410` 完整 OPO v1 RFCOMM 协议，自研零 Gradle LSPosed 模块接入 `com.android.bluetooth`、`com.milink.service`（融合设备中心三电量+降噪）、`com.xiaomi.bluetooth`（超级岛焦点通知）与 `com.android.settings`（蓝牙详情页接管与深浅色极简控制页），无桌面图标且落盘 `f2fs` | 已完成并实测验收 |
 
 ## dada-airdrop 移植进展（2026-12-18）
 
@@ -98,8 +102,8 @@ cd dada-airdrop/mosey-netfix
 [ -f build/debug.keystore ] && cp build/debug.keystore ./debug.keystore.bak
 # 2. 使用原 keystore 构建（路径按你 Mac 实际位置替换）
 KEYSTORE=./debug.keystore.bak ./build.sh build/MoseyNetFix-v1.2.apk
-# 3. 覆盖安装并重启 MoseyApp 生效（不丢 LSPosed 作用域）
-adb install -r build/MoseyNetFix-v1.2.apk
+# 3. 覆盖安装并重启 MoseyApp 生效（不丢 LSPosed 作用域；Android 17 务必加 --no-incremental 避免 system_server 启动早期读不到 APK）
+adb install --no-incremental -r build/MoseyNetFix-v1.2.apk
 adb shell "su -c 'am force-stop com.google.android.mosey'"
 ```
 
@@ -125,3 +129,23 @@ adb shell "su -c 'cat /sys/module/qca_cld3_peach_v2/parameters/awdl_status'"
   - RX（Mac → 小米 15）：`0.46 MB/s`（最大卡顿 `12.37s`，`ppdu_mismatch=5105 / ppdu_skip=42`）→ **`1.43–2.87 MB/s`**（最大卡顿 `0.18–0.62s`，`ppdu_from_reo=100%`，`ppdu_skip=0`，峰值 16 MB 5.58s = `2.87 MB/s`）。
   - TX（小米 15 → Mac）：`1.08 MB/s`（最大卡顿 `2.56s`，`PcapError/Try again` + `Failed to queue=276`）→ **`1.66–1.71 MB/s`**（最大卡顿 `0.12–0.84s`，`PcapError=0`、`Failed to queue=0`、`Bizarre=0`、`disc=0`）。
 - **参数说明**：`awdl_addba_resp_mode=0` 为默认（`mode=1` 拒绝 ADDBA 实测均速相近且可运行时热切，`mode=2` 已废弃因 119O 不发 HW BA）；`service.sh` 保留 `3x 3839B` 兼顾 Ch 149 Wi-Fi 7 MLO 并发稳定（无 MLO 并发时可按需调至 `7x 7935B`）。
+
+### 全机体检、GKD 调优与 LSPosed 非增量修复（2026-12-22）
+
+- **LSPosed 全机清零 `incremental-fs` 与规范沉淀**：
+  - 根因：Android 17 上 `adb install -r` 默认启用 Incremental Install（`incremental-fs`），导致开机早期 `lspd` 注入 `system_server` 时 `IncrementalService` 尚未挂载、打开 `base.apk` 报 `No such file or directory`。
+  - 修复：原地 `--no-incremental` 重装 `com.xiaomi.moseynetfix` 与 `io.github.magisk317.mipush`；修复 `hyperos-topresumed-fix` 的 `arrays.xml`（`system` → `android`）与 `lpparam.appInfo == null` 判断，重编 v1.1 并 `--no-incremental` 覆盖安装。全机 `incremental-fs` 应用清零（均已落盘 `f2fs`），规范固化至 [`AGENTS.md`](AGENTS.md)。
+- **GKD v1.13.2 优化**：删除已停更的 `666` 与冗余的 `233`，切换 `id667`（Lin-arm）v668 新官方源 `https://gkd-subscription-667.pages.dev/gkd.json5`，保留 `-2` 本地订阅；批量开启 5 个低误触弹窗分类，全局排除已有 Xposed 模块的 6 个包及 38 个无广告工具包，精准白名单配置 39 条应用规则；已切至 KernelSU Root `UiAutomation` 模式运行。
+- **系统与卫生优化**：清空 `/data/local/tmp` 402 MB 历史调试残渣（消除 `frida-server` 风控隐患）；卸载 3 个冗余 LinkSheet 测试包；配置国内 `204` 联网探测（`connect.rom.miui.com` / `hicloud`）；关闭 `personalized_ad_enabled` 并禁用 `adservices` / `ondevicepersonalization`；对九号出行、京东、微博限制后台活动；停用闲置 `shizuku_server` 及开机自启；动画缩放 `1.25 → 1.0`；内存回收调为 `swappiness=60` / `vfs_cache_pressure=80`（保留抖音双版本不动）。
+
+### HyperOS 4 多任务去除底部「全部关闭」按钮（2026-12-22）
+
+- **模块工程**：[`recents-no-clear/`](recents-no-clear/)（`patch_libapp.py`、`build.sh`、`module/`），KernelSU 模块 ID `recents-no-clear`（v1.0.0）。
+- **实现原理**：HyperOS 4 `com.miui.home`（`versionCode=801029248`）采用无 DEX 的 Rust + Flutter 架构；`LoadedApk.makePaths` 将 `nativeLibraryDir`（`/product/priv-app/MiuiHome/lib/arm64`）置于 `MiuiHome.apk!/lib/arm64-v8a` 之前，通过 `meta-overlayfs` 挂载补丁版 `libapp.so`（SHA-256 `d278f9b2103115c094599e4714c343213541eb4f912b22091cb00470a632bfb3`，`u:object_r:system_file:s0`）无侵入接管。
+- **补丁与保护**：定点修补 `RecentsPageState._insertClearButtonOverlay`（`0x01405734` → `mov x0, x22; ret`）与 `_ClearAnimationWidgetState._isShowClearWidgets`（`0x01161074` → `add x0, x22, #48; ret`），桌面清理小部件不受影响；`post-fs-data.sh` 每次开机（早于 `meta-overlayfs` 挂载）校验 `MiuiHome.apk` 大小与 SHA-256，不匹配即自动 `disable`。实测重启生效、零崩溃，已清理临时安装包与本地缓存。
+
+### 初代 OPPO Enco X 系统级控制适配（2026-12-22）
+
+- **模块工程**：[`enco-x-hyperos/`](enco-x-hyperos/)（零 Gradle、纯 Android SDK + Xposed stubs，约 70 KB，无桌面图标）。
+- **协议实测**：真机直连 `OPPO Enco X`（`061410`，FW `151.151.109`，RFCOMM `0000079a-d102-11e1-9b23-00025b00a5a5`）验证全部指令：单码推送订阅 `0x0201`、三电量 `0x0106`、佩戴 `0x0109`、初代 4 档降噪位图 `01/02/04/08`（`0x010C`/`0x0404`，未入耳 `0x0E` 保护）与共享长按范围、EQ 3 档 `0x010F`/`0x0406`、佩戴检测/黄金听感/Hi-Res 开关 `0x010D`/`0x0403`、10 项手势表 `0x0108`/`0x0401` 与双耳查找响铃 `0x0400`。
+- **4 进程系统级接入与实测**：`com.android.bluetooth`（RFCOMM 会话与跨进程总线）、`com.milink.service:core`（融合设备中心原生白耳卡片三电量+三态降噪+响铃+更多设置）、`com.xiaomi.bluetooth`（超级岛焦点通知 `miui.focus.param`）与 `com.android.settings`（蓝牙详情箭头无缝接管至深浅色极简控制页，右上角「蓝牙详情」无环直达原生 `DeviceProfilesSettings`）。落盘 `f2fs`，4 进程真机端到端实测零崩溃。
