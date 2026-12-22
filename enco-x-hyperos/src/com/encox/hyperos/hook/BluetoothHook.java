@@ -45,6 +45,7 @@ public final class BluetoothHook {
     private static volatile EncoXSession activeSession;
     private static volatile EncoXState lastState;
     private static volatile int reconnectAttempt = 0;
+    private static volatile long expectedRestartUntilMs = 0L;
     private static volatile Runnable pendingReconnect;
     private static volatile BroadcastReceiver btReceiver;
 
@@ -284,6 +285,7 @@ public final class BluetoothHook {
                 activeSession = null;
             }
             cancelPendingReconnect();
+            expectedRestartUntilMs = 0L;
             reconnectAttempt = 0;
             startSessionLocked(ctx, dev, fromA2dp);
         }
@@ -296,6 +298,7 @@ public final class BluetoothHook {
             @Override
             public void onStateChanged(EncoXState st) {
                 reconnectAttempt = 0;
+                expectedRestartUntilMs = 0L;
                 lastState = st;
                 broadcastState(ctx, st);
             }
@@ -338,33 +341,52 @@ public final class BluetoothHook {
                 broadcastState(ctx, st);
             }
             if (caseClosed) {
+                expectedRestartUntilMs = 0L;
                 XposedBridge.log(TAG + "Case closed for " + address + "; skipping reconnect.");
                 return;
             }
+            if (expectedRestart) {
+                expectedRestartUntilMs = System.currentTimeMillis() + 12000L;
+            }
+            boolean restarting = expectedRestart || (System.currentTimeMillis() < expectedRestartUntilMs);
             boolean stillAclConnected = isDeviceConnectedReflect(dev);
-            if (!stillAclConnected && !expectedRestart) {
+            if (!stillAclConnected && !restarting) {
                 return;
             }
-            if (reconnectAttempt < RECONNECT_BACKOFF_MS.length && bgHandler != null) {
-                long delay = expectedRestart ? 4500L : RECONNECT_BACKOFF_MS[reconnectAttempt];
-                reconnectAttempt++;
-                XposedBridge.log(TAG + "Scheduling reconnect #" + reconnectAttempt + " for " + address + " in " + delay + "ms");
-                cancelPendingReconnect();
-                pendingReconnect = () -> {
-                    synchronized (SESSION_LOCK) {
-                        if (activeSession == null && (isDeviceConnectedReflect(dev) || expectedRestart)) {
-                            startSessionLocked(ctx, dev, true);
-                        }
+            scheduleReconnectLocked(ctx, dev, address, restarting);
+        }
+    }
+
+    private static void scheduleReconnectLocked(Context ctx, BluetoothDevice dev, String address, boolean restarting) {
+        if (reconnectAttempt < RECONNECT_BACKOFF_MS.length && bgHandler != null) {
+            long delay = restarting ? 4500L : RECONNECT_BACKOFF_MS[reconnectAttempt];
+            reconnectAttempt++;
+            XposedBridge.log(TAG + "Scheduling reconnect #" + reconnectAttempt + " for " + address + " in " + delay + "ms");
+            cancelPendingReconnect();
+            pendingReconnect = () -> {
+                synchronized (SESSION_LOCK) {
+                    boolean withinRestart = System.currentTimeMillis() < expectedRestartUntilMs;
+                    if (activeSession == null && (isDeviceConnectedReflect(dev) || withinRestart)) {
+                        startSessionLocked(ctx, dev, true);
                     }
-                };
-                bgHandler.postDelayed(pendingReconnect, delay);
-            }
+                }
+            };
+            bgHandler.postDelayed(pendingReconnect, delay);
         }
     }
 
     private static void handleDeviceProfileDisconnected(Context ctx, BluetoothDevice dev) {
         synchronized (SESSION_LOCK) {
             if (activeSession != null && dev.getAddress().equals(activeSession.getAddress())) {
+                boolean restarting = activeSession.isExpectedRestart() || (System.currentTimeMillis() < expectedRestartUntilMs);
+                if (restarting) {
+                    expectedRestartUntilMs = System.currentTimeMillis() + 12000L;
+                    stopSession(false);
+                    if (pendingReconnect == null) {
+                        scheduleReconnectLocked(ctx, dev, dev.getAddress(), true);
+                    }
+                    return;
+                }
                 if (!isDeviceConnectedReflect(dev)) {
                     stopSession(true);
                     broadcastDisconnectedSnapshot(ctx);
@@ -377,10 +399,27 @@ public final class BluetoothHook {
 
     private static void handleDeviceAclDisconnected(Context ctx, BluetoothDevice dev) {
         synchronized (SESSION_LOCK) {
+            boolean restarting = (System.currentTimeMillis() < expectedRestartUntilMs)
+                    || (activeSession != null && activeSession.isExpectedRestart());
             if (activeSession != null && dev.getAddress().equals(activeSession.getAddress())) {
+                if (restarting) {
+                    expectedRestartUntilMs = System.currentTimeMillis() + 12000L;
+                    stopSession(false);
+                    if (pendingReconnect == null) {
+                        scheduleReconnectLocked(ctx, dev, dev.getAddress(), true);
+                    }
+                    return;
+                }
                 stopSession(true);
                 broadcastDisconnectedSnapshot(ctx);
             } else if (lastState != null && dev.getAddress().equals(lastState.address)) {
+                if (restarting) {
+                    XposedBridge.log(TAG + "Preserving reconnect timer during expected restart for " + dev.getAddress());
+                    if (pendingReconnect == null) {
+                        scheduleReconnectLocked(ctx, dev, dev.getAddress(), true);
+                    }
+                    return;
+                }
                 cancelPendingReconnect();
                 broadcastDisconnectedSnapshot(ctx);
             }
@@ -429,6 +468,7 @@ public final class BluetoothHook {
         synchronized (SESSION_LOCK) {
             if (clearReconnect) {
                 cancelPendingReconnect();
+                expectedRestartUntilMs = 0L;
                 reconnectAttempt = 0;
             }
             if (activeSession != null) {

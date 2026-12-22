@@ -100,6 +100,10 @@ public final class EncoXSession {
         return device.getAddress();
     }
 
+    public boolean isExpectedRestart() {
+        return expectedRestartHint;
+    }
+
     public EncoXState getStateSnapshot() {
         synchronized (stateLock) {
             return state.copy();
@@ -326,6 +330,7 @@ public final class EncoXSession {
             }
 
             pollStatusQueriesLocked();
+            clearError();
 
             synchronized (stateLock) {
                 state.connected = true;
@@ -395,9 +400,11 @@ public final class EncoXSession {
                 return;
             }
             int status = ack.payload.length > 0 ? (ack.payload[0] & 0xFF) : 0xFF;
-            if (status == EncoXContract.ERR_NOT_IN_EAR) {
+            if (status == 0) {
+                clearError();
+            } else if (status == EncoXContract.ERR_NOT_IN_EAR) {
                 emitError(EncoXContract.CMD_SET_ANC, EncoXContract.ERR_NOT_IN_EAR);
-            } else if (status != 0) {
+            } else {
                 emitError(EncoXContract.CMD_SET_ANC, status);
             }
             OpoWire.OpoFrame readback = sendAndWait(0x010C, nextSeq(), new byte[]{0x01, 0x01});
@@ -452,10 +459,12 @@ public final class EncoXSession {
                     emitError(EncoXContract.CMD_SET_HIRES, status);
                     return;
                 }
+                clearError();
                 OpoWire.OpoFrame rb = sendAndWait(0x010D, nextSeq(), new byte[]{0x01, 0x18});
                 parseFeaturesReply(rb);
                 notifyStateChanged();
             } else {
+                clearError();
                 // Socket restarted immediately on 18 write; optimistically update until reconnect finishes
                 synchronized (stateLock) {
                     state.hiRes = enabled;
@@ -532,6 +541,7 @@ public final class EncoXSession {
             }
             int status = ack.payload.length > 0 ? (ack.payload[0] & 0xFF) : 0xFF;
             if (status == 0) {
+                clearError();
                 synchronized (stateLock) {
                     state.findingBuds = ring;
                     state.timestampMs = System.currentTimeMillis();
@@ -819,8 +829,18 @@ public final class EncoXSession {
             return;
         }
         int status = ack.payload.length > 0 ? (ack.payload[0] & 0xFF) : 0xFF;
-        if (status != 0) {
+        if (status == 0) {
+            clearError();
+        } else {
             emitError(cmdName, status);
+        }
+    }
+
+    private void clearError() {
+        synchronized (stateLock) {
+            state.lastErrorCode = EncoXContract.ERR_NONE;
+            state.lastErrorCommand = "";
+            state.lastErrorTimeMs = 0L;
         }
     }
 
