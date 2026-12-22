@@ -10,6 +10,7 @@ import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelUuid;
 import com.encox.hyperos.ipc.EncoXContract;
 import com.encox.hyperos.ipc.EncoXState;
 import de.robv.android.xposed.XC_MethodHook;
@@ -70,7 +71,7 @@ public final class MiLinkHook {
     private static volatile ClassLoader sClassLoader;
 
     private static volatile EncoXState sLatestState;
-    private static volatile boolean sHasReceivedFirstState = false;
+    private static volatile String sLastKnownEncoXAddress = "";
     private static volatile int sLastActiveAncSubMode = EncoXContract.ANC_STRONG;
     private static volatile long sLastRequestStateMs = 0L;
 
@@ -82,12 +83,16 @@ public final class MiLinkHook {
 
     private static final class PendingAncWait {
         final int targetMask;
+        final long createdAtMs;
+        final long prevErrorTimeMs;
         final CountDownLatch latch = new CountDownLatch(1);
         volatile int errorCode = EncoXContract.ERR_NONE;
         volatile boolean stateUpdated = false;
 
-        PendingAncWait(int targetMask) {
+        PendingAncWait(int targetMask, long prevErrorTimeMs) {
             this.targetMask = targetMask;
+            this.createdAtMs = System.currentTimeMillis();
+            this.prevErrorTimeMs = prevErrorTimeMs;
         }
     }
 
@@ -515,7 +520,9 @@ public final class MiLinkHook {
 
         EncoXState prevState = sLatestState;
         sLatestState = newState;
-        sHasReceivedFirstState = true;
+        if (newState.address != null && !newState.address.isEmpty()) {
+            sLastKnownEncoXAddress = newState.address;
+        }
 
         if (newState.ancMode == EncoXContract.ANC_STRONG || newState.ancMode == EncoXContract.ANC_WEAK) {
             sLastActiveAncSubMode = newState.ancMode;
@@ -523,12 +530,14 @@ public final class MiLinkHook {
 
         PendingAncWait wait = sPendingAncWait;
         if (wait != null) {
-            if (newState.ancMode == wait.targetMask) {
-                wait.stateUpdated = true;
-                wait.latch.countDown();
-            } else if (newState.lastErrorCode == EncoXContract.ERR_NOT_IN_EAR
-                    && EncoXContract.CMD_SET_ANC.equals(newState.lastErrorCommand)) {
+            if (newState.lastErrorCode == EncoXContract.ERR_NOT_IN_EAR
+                    && EncoXContract.CMD_SET_ANC.equals(newState.lastErrorCommand)
+                    && newState.lastErrorTimeMs >= wait.createdAtMs
+                    && newState.lastErrorTimeMs > wait.prevErrorTimeMs) {
                 wait.errorCode = EncoXContract.ERR_NOT_IN_EAR;
+                wait.latch.countDown();
+            } else if (newState.ancMode == wait.targetMask) {
+                wait.stateUpdated = true;
                 wait.latch.countDown();
             }
         }
@@ -587,17 +596,72 @@ public final class MiLinkHook {
             return addr.equalsIgnoreCase(s.address);
         }
 
-        // If we explicitly received connected=false from BluetoothHook for this MAC, do not hijack teardown
-        if (sHasReceivedFirstState && s != null && !s.connected) {
-            return false;
-        }
-
-        // Cold-start / early HFP race fallback BEFORE first ACTION_STATE_CHANGED broadcast arrives:
-        // Only match if BluetoothDevice name/alias is strictly first-gen OPPO Enco X (excludes X2/X3/X4, Xiaomi, AirPods)
+        // Cold-start OR reconnection window (~500ms after ACL/HFP connect, before RFCOMM handshake finishes):
+        // Match ONLY when the device is currently BT-connected AND matches first-gen OPPO Enco X identity
+        // (previously verified 061410 MAC, or first-gen Enco X name, or 0x079a UUID excluding X2/X3/X4).
         String devName = safeDeviceName(dev);
-        if (EncoXContract.isEncoXName(devName)) {
+        boolean knownMac = !sLastKnownEncoXAddress.isEmpty() && addr.equalsIgnoreCase(sLastKnownEncoXAddress);
+        boolean nameMatch = EncoXContract.isEncoXName(devName);
+        boolean uuidMatch = !isExcludedEncoModelName(devName)
+                && hasTargetOppoUuid(dev)
+                && (devName.isEmpty() || devName.toLowerCase(Locale.ROOT).contains("enco x"));
+        if ((knownMac || nameMatch || uuidMatch) && isBluetoothDeviceConnected(dev)) {
             requestStateThrottled();
             return true;
+        }
+        return false;
+    }
+
+    private static boolean isExcludedEncoModelName(String name) {
+        if (name == null || name.isEmpty()) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.contains("enco x2") || lower.contains("enco x3") || lower.contains("enco x4");
+    }
+
+    private static boolean hasTargetOppoUuid(BluetoothDevice dev) {
+        if (dev == null) return false;
+        try {
+            ParcelUuid[] uuids = dev.getUuids();
+            if (uuids == null) return false;
+            for (ParcelUuid u : uuids) {
+                if (u != null && EncoXContract.TARGET_UUID_STR.equalsIgnoreCase(u.toString())) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static boolean isBluetoothDeviceConnected(BluetoothDevice dev) {
+        if (dev == null) return false;
+        try {
+            Method m = BluetoothDevice.class.getMethod("isConnected");
+            Object res = m.invoke(dev);
+            if (res instanceof Boolean) {
+                return ((Boolean) res).booleanValue();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            ClassLoader cl = sClassLoader;
+            if (cl != null) {
+                Class<?> profileCtxClass = findClassSafe("com.miui.headset.runtime.ProfileContext", cl);
+                if (profileCtxClass != null) {
+                    Field instField = profileCtxClass.getDeclaredField("INSTANCE");
+                    instField.setAccessible(true);
+                    Object instance = instField.get(null);
+                    if (instance != null) {
+                        Method m = profileCtxClass.getDeclaredMethod("isConnected", BluetoothDevice.class);
+                        m.setAccessible(true);
+                        Object res = m.invoke(instance, dev);
+                        if (res instanceof Boolean) {
+                            return ((Boolean) res).booleanValue();
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
         }
         return false;
     }
@@ -667,7 +731,9 @@ public final class MiLinkHook {
         }
 
         String addr = safeAddress(dev);
-        PendingAncWait wait = new PendingAncWait(targetMask);
+        EncoXState curState = sLatestState;
+        long baselineErrTs = (curState != null) ? curState.lastErrorTimeMs : 0L;
+        PendingAncWait wait = new PendingAncWait(targetMask, baselineErrTs);
         sPendingAncWait = wait;
         try {
             EncoXContract.sendSetAnc(ctx, addr, targetMask);
@@ -761,6 +827,7 @@ public final class MiLinkHook {
                     if (discovery != null) {
                         Object activeHeadset = getFieldValueSafe(discovery, "activeHeadset");
                         String activeAddr = extractHeadsetAddress(activeHeadset);
+                        String activeDevId = extractHeadsetDeviceId(activeHeadset);
                         String targetAddr = safeAddress(btDev);
 
                         if (btDev == null) {
@@ -772,10 +839,9 @@ public final class MiLinkHook {
                         }
                         if (activeHeadset == null
                                 || (!targetAddr.isEmpty() && !targetAddr.equalsIgnoreCase(activeAddr))
+                                || !SPOOF_DEVICE_ID.equals(activeDevId)
                                 || forceActiveCheck) {
-                            if (activeHeadset == null || !targetAddr.equalsIgnoreCase(activeAddr)) {
-                                invokeNoArgMethodSafe(discovery, "onActiveDeviceChanged");
-                            }
+                            invokeNoArgMethodSafe(discovery, "onActiveDeviceChanged");
                         }
                     }
                     if (btDev != null) {
@@ -921,6 +987,19 @@ public final class MiLinkHook {
         }
         BluetoothDevice dev = extractBluetoothDevice(headsetDevice);
         return safeAddress(dev);
+    }
+
+    private static String extractHeadsetDeviceId(Object headsetDevice) {
+        if (headsetDevice == null) return "";
+        try {
+            Method m = headsetDevice.getClass().getMethod("getDeviceId");
+            m.setAccessible(true);
+            Object res = m.invoke(headsetDevice);
+            if (res instanceof String) return (String) res;
+        } catch (Throwable ignored) {
+        }
+        Object fieldVal = getFieldValueSafe(headsetDevice, "deviceId");
+        return (fieldVal instanceof String) ? (String) fieldVal : "";
     }
 
     private static String safeAddress(BluetoothDevice dev) {
