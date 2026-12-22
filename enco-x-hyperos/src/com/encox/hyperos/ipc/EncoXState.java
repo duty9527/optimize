@@ -34,7 +34,6 @@ public final class EncoXState {
 
     public boolean wearDetection = true;
     public boolean hiRes = false;
-    public boolean goldenSound = false;
 
     public int leftDoubleFn = -1;
     public int leftTripleFn = -1;
@@ -82,7 +81,6 @@ public final class EncoXState {
         s.eqPreset = eqPreset;
         s.wearDetection = wearDetection;
         s.hiRes = hiRes;
-        s.goldenSound = goldenSound;
         s.leftDoubleFn = leftDoubleFn;
         s.leftTripleFn = leftTripleFn;
         s.leftHoldFn = leftHoldFn;
@@ -192,7 +190,6 @@ public final class EncoXState {
 
         b.putBoolean("wearDetection", wearDetection);
         b.putBoolean("hiRes", hiRes);
-        b.putBoolean("goldenSound", goldenSound);
 
         b.putInt("leftDoubleFn", leftDoubleFn);
         b.putInt("leftTripleFn", leftTripleFn);
@@ -245,7 +242,6 @@ public final class EncoXState {
 
         s.wearDetection = b.getBoolean("wearDetection", true);
         s.hiRes = b.getBoolean("hiRes", false);
-        s.goldenSound = b.getBoolean("goldenSound", false);
 
         s.leftDoubleFn = b.getInt("leftDoubleFn", -1);
         s.leftTripleFn = b.getInt("leftTripleFn", -1);

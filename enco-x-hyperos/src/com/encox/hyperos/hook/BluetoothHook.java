@@ -185,7 +185,9 @@ public final class BluetoothHook {
                 EncoXSession s = activeSession;
                 if (s != null) {
                     broadcastState(ctx, s.getStateSnapshot());
-                } else if (lastState != null) {
+                    return;
+                }
+                if (lastState != null) {
                     broadcastState(ctx, lastState);
                 } else {
                     broadcastDisconnectedSnapshot(ctx);
@@ -450,8 +452,6 @@ public final class BluetoothHook {
             s.setWearDetection(intent.getBooleanExtra(EncoXContract.EXTRA_BOOL_VALUE, true));
         } else if (EncoXContract.CMD_SET_HIRES.equals(cmd)) {
             s.setHiRes(intent.getBooleanExtra(EncoXContract.EXTRA_BOOL_VALUE, false));
-        } else if (EncoXContract.CMD_SET_GOLDEN_SOUND.equals(cmd)) {
-            s.setGoldenSound(intent.getBooleanExtra(EncoXContract.EXTRA_BOOL_VALUE, false));
         } else if (EncoXContract.CMD_SET_GESTURE.equals(cmd)) {
             int side = intent.getIntExtra(EncoXContract.EXTRA_SIDE, 0);
             int act = intent.getIntExtra(EncoXContract.EXTRA_ACT, 0);

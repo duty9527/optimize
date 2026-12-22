@@ -63,7 +63,6 @@ public final class EncoXContract {
     public static final String CMD_SET_EQ = "set_eq";
     public static final String CMD_SET_WEAR_DETECTION = "set_wear_detection";
     public static final String CMD_SET_HIRES = "set_hires";
-    public static final String CMD_SET_GOLDEN_SOUND = "set_golden_sound";
     public static final String CMD_SET_GESTURE = "set_gesture";
     public static final String CMD_FIND_BUDS = "find_buds";
     public static final String CMD_REFRESH = "refresh";
@@ -186,12 +185,6 @@ public final class EncoXContract {
         Bundle b = new Bundle();
         b.putBoolean(EXTRA_BOOL_VALUE, enabled);
         sendCommand(ctx, address, CMD_SET_HIRES, b);
-    }
-
-    public static void sendSetGoldenSound(Context ctx, String address, boolean enabled) {
-        Bundle b = new Bundle();
-        b.putBoolean(EXTRA_BOOL_VALUE, enabled);
-        sendCommand(ctx, address, CMD_SET_GOLDEN_SOUND, b);
     }
 
     public static void sendSetGesture(Context ctx, String address, int side, int act, int fn) {

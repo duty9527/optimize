@@ -11,6 +11,14 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import com.encox.hyperos.ipc.EncoXContract;
 import com.encox.hyperos.ipc.EncoXState;
 import de.robv.android.xposed.XC_MethodHook;
@@ -21,8 +29,11 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -45,11 +56,23 @@ public final class MiLinkHook {
     private static final String SPOOF_DEVICE_ID = "01011603";
 
     // MiLink DiscoveryImpl HeadsetUpdateType constants
+    private static final int UPDATE_NONE = -1;
     private static final int UPDATE_ACTIVE_CHANGE = 2;
     private static final int UPDATE_PROPERTY_CHANGED = 4;
     private static final int UPDATE_BATTERY_CHANGED = 7;
     private static final int UPDATE_MODE_CHANGED = 8;
     private static final int UPDATE_FIND_RING_CHANGED = 10;
+
+    // Compact ANC pill dimensions for HeadSetsDetail (com.milink.service:ui)
+    private static final float COMPACT_ANC_CARD_HEIGHT_DP = 48f;
+    private static final float COMPACT_ANC_CARD_PADDING_DP = 3f;
+    private static final float COMPACT_ANC_ICON_SIZE_DP = 18f;
+    private static final float COMPACT_ANC_ICON_BOTTOM_MARGIN_DP = 1f;
+    private static final float COMPACT_ANC_TEXT_SIZE_SP = 10.5f;
+    private static final float COMPACT_ANC_ITEM_HPAD_DP = 4f;
+    private static final float COMPACT_ANC_ITEM_VPAD_DP = 2f;
+    private static final Map<Object, Boolean> sCompactAncDetails =
+            Collections.synchronizedMap(new WeakHashMap<Object, Boolean>());
 
     // MiLink AncBatteryController return codes
     private static final int RESULT_SUCCESS = 100;
@@ -102,16 +125,20 @@ public final class MiLinkHook {
                 return;
             }
             String proc = lpparam.processName != null ? lpparam.processName : "";
-            // Skip restricted / non-headset-runtime processes (:provider forbids prefs/heavy init)
+            // Skip restricted processes (:provider forbids prefs/heavy init)
             if (proc.endsWith(":provider")
                     || proc.endsWith(":pushservice")
-                    || proc.endsWith(":appfunctions")
-                    || proc.endsWith(":ui")) {
+                    || proc.endsWith(":appfunctions")) {
                 return;
             }
 
             final ClassLoader cl = lpparam.classLoader;
             sClassLoader = cl;
+
+            if (proc.endsWith(":ui")) {
+                hookHeadSetsDetailUi(cl, proc);
+                return;
+            }
 
             Class<?> ancCtrlClass = findClassSafe("com.miui.headset.runtime.AncBatteryController", cl);
             if (ancCtrlClass == null) {
@@ -322,10 +349,7 @@ public final class MiLinkHook {
                                 captureController(param.thisObject);
                                 BluetoothDevice dev = (BluetoothDevice) param.args[0];
                                 if (isTargetEncoX(dev)) {
-                                    Context ctx = sAppContext;
-                                    if (ctx != null) {
-                                        EncoXContract.requestState(ctx);
-                                    }
+                                    requestStateThrottled();
                                     schedulePropertyChanged(dev, UPDATE_PROPERTY_CHANGED, 30L);
                                     param.setResult(Integer.valueOf(RESULT_SUCCESS));
                                 }
@@ -554,6 +578,12 @@ public final class MiLinkHook {
         boolean newlyConnected = (prevState == null || !prevState.connected
                 || !newState.address.equalsIgnoreCase(prevState.address));
         int updateType = determineUpdateType(prevState, newState);
+        if (!newlyConnected && updateType == UPDATE_NONE) {
+            return;
+        }
+        if (updateType == UPDATE_NONE) {
+            updateType = UPDATE_PROPERTY_CHANGED;
+        }
 
         if (newlyConnected && btDev != null) {
             Object ctrl = sAncControllerRef.get();
@@ -578,6 +608,9 @@ public final class MiLinkHook {
         boolean ringChanged = prev.findingBuds != curr.findingBuds;
 
         int changedKinds = (batChanged ? 1 : 0) + (ancChanged ? 1 : 0) + (ringChanged ? 1 : 0);
+        if (changedKinds == 0) {
+            return UPDATE_NONE;
+        }
         if (changedKinds != 1) {
             return UPDATE_PROPERTY_CHANGED;
         }
@@ -1077,6 +1110,249 @@ public final class MiLinkHook {
                 return;
             }
         }
+    }
+
+    // --- Control Center Device Center UI (com.milink.service:ui) ---
+
+    private static void hookHeadSetsDetailUi(ClassLoader cl, String proc) {
+        try {
+            Class<?> detailClass = findClassSafe("com.miui.circulateplus.world.headset.HeadSetsDetail", cl);
+            if (detailClass == null) {
+                XposedBridge.log(TAG + "HeadSetsDetail not present in process " + proc + ", skipping UI hook");
+                return;
+            }
+
+            Method bindMethod = null;
+            Method modeHeightMethod = null;
+            for (Method m : detailClass.getDeclaredMethods()) {
+                Class<?>[] params = m.getParameterTypes();
+                if (params.length == 4
+                        && "com.miui.circulate.api.service.CirculateServiceInfo".equals(params[0].getName())
+                        && "com.miui.circulate.api.protocol.headset.HeadsetDeviceInfo".equals(params[2].getName())) {
+                    bindMethod = m;
+                } else if (params.length == 1
+                        && params[0] == boolean.class
+                        && m.getReturnType() == float.class) {
+                    modeHeightMethod = m;
+                }
+            }
+
+            if (bindMethod == null) {
+                XposedBridge.log(TAG + "HeadSetsDetail bind method not found in " + proc);
+                return;
+            }
+
+            XposedBridge.hookMethod(bindMethod, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        if (!(param.thisObject instanceof View)) return;
+                        View detailView = (View) param.thisObject;
+                        Object headsetDeviceInfo = (param.args != null && param.args.length > 2) ? param.args[2] : null;
+                        if (isEncoXHeadsetDeviceInfo(headsetDeviceInfo)) {
+                            sCompactAncDetails.put(detailView, Boolean.TRUE);
+                            applyCompactAncPill(detailView);
+                        } else {
+                            sCompactAncDetails.remove(detailView);
+                        }
+                    } catch (Throwable t) {
+                        XposedBridge.log(TAG + "HeadSetsDetail bind UI hook error: " + t);
+                    }
+                }
+            });
+
+            if (modeHeightMethod != null) {
+                XposedBridge.hookMethod(modeHeightMethod, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (param.thisObject != null
+                                && Boolean.TRUE.equals(sCompactAncDetails.get(param.thisObject))
+                                && param.args != null && param.args.length == 1) {
+                            // Compact ANC items are strictly single-line; never reserve 2-line height.
+                            param.args[0] = Boolean.FALSE;
+                        }
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            if (!(param.thisObject instanceof View)) return;
+                            if (!Boolean.TRUE.equals(sCompactAncDetails.get(param.thisObject))) return;
+                            Object res = param.getResult();
+                            if (!(res instanceof Float)) return;
+
+                            View detailView = (View) param.thisObject;
+                            Context ctx = detailView.getContext();
+                            if (ctx == null) return;
+                            float origCardH = getDimenPx(detailView,
+                                    "circulate_headset_detail_mode_card_height",
+                                    dpF(ctx, 56.7f));
+                            float compactCardH = dpF(ctx, COMPACT_ANC_CARD_HEIGHT_DP);
+                            float delta = origCardH - compactCardH;
+                            if (delta > 0f) {
+                                float adjusted = ((Float) res).floatValue() - delta;
+                                if (adjusted > 0f) {
+                                    param.setResult(Float.valueOf(adjusted));
+                                }
+                            }
+                        } catch (Throwable t) {
+                            XposedBridge.log(TAG + "HeadSetsDetail height hook error: " + t);
+                        }
+                    }
+                });
+            }
+
+            XposedBridge.log(TAG + "Installed compact ANC pill UI hook in " + proc
+                    + " (bind=" + bindMethod.getName()
+                    + ", modeHeight=" + (modeHeightMethod != null ? modeHeightMethod.getName() : "none") + ")");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "hookHeadSetsDetailUi failed: " + t);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean isEncoXHeadsetDeviceInfo(Object info) {
+        if (info == null) return false;
+        Object nameObj = getFieldValueSafe(info, "name");
+        String name = (nameObj instanceof String) ? (String) nameObj : "";
+        if (EncoXContract.isEncoXName(name)) {
+            return true;
+        }
+        if (isExcludedEncoModelName(name)) {
+            return false;
+        }
+        Object macObj = getFieldValueSafe(info, "mac");
+        String mac = (macObj instanceof String) ? (String) macObj : "";
+        if (!mac.isEmpty() && BluetoothAdapter.checkBluetoothAddress(mac.toUpperCase(Locale.ROOT))) {
+            try {
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (adapter != null) {
+                    BluetoothDevice dev = adapter.getRemoteDevice(mac.toUpperCase(Locale.ROOT));
+                    if (dev != null) {
+                        String btName = safeDeviceName(dev);
+                        if (EncoXContract.isEncoXName(btName)) {
+                            return true;
+                        }
+                        if (!isExcludedEncoModelName(btName) && hasTargetOppoUuid(dev)) {
+                            return true;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    private static void applyCompactAncPill(View detailView) {
+        Context ctx = detailView.getContext();
+        if (ctx == null) return;
+        String pkg = ctx.getPackageName();
+
+        int ancCardId = detailView.getResources().getIdentifier("anc_select_card", "id", pkg);
+        if (ancCardId == 0) return;
+        View rawCard = detailView.findViewById(ancCardId);
+        if (!(rawCard instanceof ViewGroup)) return;
+        ViewGroup ancCard = (ViewGroup) rawCard;
+
+        int targetCardH = dpPx(ctx, COMPACT_ANC_CARD_HEIGHT_DP);
+        ViewGroup.LayoutParams cardLp = ancCard.getLayoutParams();
+        if (cardLp != null) {
+            cardLp.height = targetCardH;
+            ancCard.setLayoutParams(cardLp);
+        }
+        int cardPad = dpPx(ctx, COMPACT_ANC_CARD_PADDING_DP);
+        ancCard.setPadding(cardPad, cardPad, cardPad, cardPad);
+        ancCard.setMinimumHeight(0);
+
+        int iconId = detailView.getResources().getIdentifier("tools_icon", "id", pkg);
+        int textId = detailView.getResources().getIdentifier("tools_text", "id", pkg);
+        int iconSize = dpPx(ctx, COMPACT_ANC_ICON_SIZE_DP);
+        int iconBottomMargin = dpPx(ctx, COMPACT_ANC_ICON_BOTTOM_MARGIN_DP);
+        int itemHPad = dpPx(ctx, COMPACT_ANC_ITEM_HPAD_DP);
+        int itemVPad = dpPx(ctx, COMPACT_ANC_ITEM_VPAD_DP);
+
+        for (int i = 0; i < ancCard.getChildCount(); i++) {
+            View item = ancCard.getChildAt(i);
+            if (item == null) continue;
+            item.setMinimumWidth(0);
+            item.setMinimumHeight(0);
+            if (item instanceof LinearLayout) {
+                ((LinearLayout) item).setGravity(Gravity.CENTER);
+            }
+            if (item instanceof ViewGroup && ((ViewGroup) item).getChildCount() > 0) {
+                View inner = ((ViewGroup) item).getChildAt(0);
+                if (inner != null) {
+                    inner.setMinimumWidth(0);
+                    inner.setMinimumHeight(0);
+                    inner.setPadding(itemHPad, itemVPad, itemHPad, itemVPad);
+                    if (inner instanceof LinearLayout) {
+                        ((LinearLayout) inner).setGravity(Gravity.CENTER);
+                    }
+                    ViewGroup.LayoutParams innerLp = inner.getLayoutParams();
+                    if (innerLp != null) {
+                        innerLp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                        innerLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                        inner.setLayoutParams(innerLp);
+                    }
+                }
+            }
+            if (iconId != 0) {
+                View iconView = item.findViewById(iconId);
+                if (iconView instanceof ImageView) {
+                    ViewGroup.LayoutParams iconLp = iconView.getLayoutParams();
+                    if (iconLp != null) {
+                        iconLp.width = iconSize;
+                        iconLp.height = iconSize;
+                        if (iconLp instanceof ViewGroup.MarginLayoutParams) {
+                            ((ViewGroup.MarginLayoutParams) iconLp).topMargin = 0;
+                            ((ViewGroup.MarginLayoutParams) iconLp).bottomMargin = iconBottomMargin;
+                        }
+                        iconView.setLayoutParams(iconLp);
+                    }
+                }
+            }
+            if (textId != 0) {
+                View textView = item.findViewById(textId);
+                if (textView instanceof TextView) {
+                    TextView tv = (TextView) textView;
+                    tv.setSingleLine(true);
+                    tv.setMaxLines(1);
+                    tv.setGravity(Gravity.CENTER_HORIZONTAL);
+                    tv.setEllipsize(TextUtils.TruncateAt.END);
+                    tv.setIncludeFontPadding(false);
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, COMPACT_ANC_TEXT_SIZE_SP);
+                    CharSequence label = tv.getText();
+                    if (label != null && "Noise cancellation".equalsIgnoreCase(label.toString().trim())) {
+                        tv.setText("Noise cancel");
+                    }
+                }
+            }
+        }
+        ancCard.requestLayout();
+        XposedBridge.log(TAG + "Applied compact " + (int) COMPACT_ANC_CARD_HEIGHT_DP
+                + "dp ANC pill styling to HeadSetsDetail (items=" + ancCard.getChildCount() + ")");
+    }
+
+    private static float getDimenPx(View view, String dimenName, float fallbackPx) {
+        try {
+            Context ctx = view.getContext();
+            if (ctx == null) return fallbackPx;
+            int id = view.getResources().getIdentifier(dimenName, "dimen", ctx.getPackageName());
+            if (id != 0) {
+                return view.getResources().getDimension(id);
+            }
+        } catch (Throwable ignored) {
+        }
+        return fallbackPx;
+    }
+
+    private static float dpF(Context ctx, float dp) {
+        return dp * ctx.getResources().getDisplayMetrics().density;
+    }
+
+    private static int dpPx(Context ctx, float dp) {
+        return Math.round(dpF(ctx, dp));
     }
 
     private static Context getCurrentApplicationSafe() {

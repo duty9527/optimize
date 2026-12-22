@@ -94,7 +94,6 @@ public final class EncoXControlActivity extends Activity {
     private HyperWidgets.SegmentedCapsuleView ancSegment;
     private HyperWidgets.SegmentedCapsuleView eqSegment;
     private HyperWidgets.HyperSwitchView wearSwitch;
-    private HyperWidgets.HyperSwitchView goldenSwitch;
     private HyperWidgets.HyperSwitchView hiResSwitch;
     private TextView findBudsBtn;
     private HyperWidgets.SegmentedCapsuleView gestureSideSegment;
@@ -502,20 +501,6 @@ public final class EncoXControlActivity extends Activity {
         card.addView(createSwitchRow("佩戴检测", wearSwitch));
         card.addView(createDivider());
 
-        goldenSwitch = new HyperWidgets.HyperSwitchView(this, theme);
-        goldenSwitch.setOnToggleListener(new HyperWidgets.HyperSwitchView.OnToggleListener() {
-            @Override
-            public void onToggle(boolean checked) {
-                if (!ensureConnected()) {
-                    goldenSwitch.setChecked(currentState.goldenSound, true);
-                    return;
-                }
-                EncoXContract.sendSetGoldenSound(EncoXControlActivity.this, targetAddress, checked);
-            }
-        });
-        card.addView(createSwitchRow("黄金听感", goldenSwitch));
-        card.addView(createDivider());
-
         hiResSwitch = new HyperWidgets.HyperSwitchView(this, theme);
         hiResSwitch.setOnToggleListener(new HyperWidgets.HyperSwitchView.OnToggleListener() {
             @Override
@@ -649,7 +634,6 @@ public final class EncoXControlActivity extends Activity {
         eqSegment.setSelectedValue(st.eqPreset);
 
         wearSwitch.setChecked(st.wearDetection, animateSwitches);
-        goldenSwitch.setChecked(st.goldenSound, animateSwitches);
         hiResSwitch.setChecked(st.hiRes, animateSwitches);
         updateFindBudsButtonVisual(st.findingBuds);
 

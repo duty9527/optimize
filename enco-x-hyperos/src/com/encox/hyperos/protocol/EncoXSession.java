@@ -22,12 +22,13 @@ import java.util.concurrent.TimeUnit;
 /**
  * Manages the RFCOMM OPO v1 session for OPPO Enco X (061410).
  * Verified hardware protocol behavior:
- * - Uses 0x0201 single-code subscription (01, 02, 03, 08, F1); 0x0205 is unsupported.
+ * - Uses 0x0201 single-code subscription (01, 02, 03 intersected with 0x8200); 0x0205 is unsupported.
+ * - No periodic polling after handshake; 0x0204 pushes battery/wear/ANC autonomously so ACL stays in sniff mode.
  * - Pushes (0x0204) arrive with seq=00; 0x8401 gesture ack also returns seq=00.
  * - ANC bitmasks (0x010C / 0x0404): 0x01=Off, 0x02=Transparency, 0x04=Weak, 0x08=Strong; 0x0E=not in ear.
  * - Hold cycle uses shared 0x010C 02 01 / 0x0404 02 01 <mask>.
  * - EQ uses 0x010F / 0x0406 with presets 0, 1, 2.
- * - Features via 0x010D / 0x0403: 04=wear detection, 0B=Golden Sound, 18=Hi-Res (toggling 18 restarts link ~4s).
+ * - Features via 0x010D / 0x0403: 04=wear detection, 18=Hi-Res (toggling 18 restarts link ~4s).
  * - Gestures via 0x0108 / 0x0401: 10 entries (L/R x act 02,03,04,05,06).
  * - Find buds via 0x0400 <01|00> (rings both buds).
  */
@@ -36,7 +37,7 @@ public final class EncoXSession {
     private static final UUID UUID_079A = UUID.fromString(EncoXContract.TARGET_UUID_STR);
     private static final long CONNECT_WATCHDOG_MS = 10000L;
     private static final long REPLY_TIMEOUT_MS = 1500L;
-    private static final long POLL_INTERVAL_SEC = 180L;
+    private static final int[] DESIRED_PUSH_CODES = new int[]{0x01, 0x02, 0x03};
 
     public interface Listener {
         void onStateChanged(EncoXState state);
@@ -81,7 +82,6 @@ public final class EncoXSession {
     private volatile BluetoothSocket socket;
     private volatile OutputStream outStream;
     private PendingReply pending;
-    private ScheduledFuture<?> pollFuture;
     private int nextSeq = 1;
 
     public EncoXSession(BluetoothDevice device, String deviceName, boolean a2dpConnected, Listener listener) {
@@ -125,10 +125,6 @@ public final class EncoXSession {
 
     public void close() {
         closed = true;
-        if (pollFuture != null) {
-            pollFuture.cancel(false);
-            pollFuture = null;
-        }
         closeSocketQuietly(socket);
         cmdExec.shutdownNow();
         timerExec.shutdownNow();
@@ -156,10 +152,6 @@ public final class EncoXSession {
                 XposedBridge.log(TAG + "Session error for " + device.getAddress() + ": " + t.getMessage());
             }
         } finally {
-            if (pollFuture != null) {
-                pollFuture.cancel(false);
-                pollFuture = null;
-            }
             closeSocketQuietly(sock);
             synchronized (pendingLock) {
                 if (pending != null) {
@@ -322,12 +314,10 @@ public final class EncoXSession {
                 }
             }
 
-            sendAndWait(0x0200, nextSeq(), new byte[0]);
-            // OPPO Enco X 061410 subscribes via 0x0201 per event code
-            for (int code : new int[]{0x01, 0x02, 0x03, 0x08, 0xF1}) {
-                if (closed) return;
-                sendAndWait(0x0201, nextSeq(), new byte[]{(byte) code});
-            }
+            OpoWire.OpoFrame evtFrame = sendAndWait(0x0200, nextSeq(), new byte[0]);
+            // OPPO Enco X 061410 subscribes via 0x0201 per event code; keep only needed codes
+            // (0x01 battery, 0x02 wear, 0x03 ANC) intersected with what 0x8200 advertises.
+            subscribePushCodesLocked(evtFrame);
 
             pollStatusQueriesLocked();
             clearError();
@@ -337,15 +327,6 @@ public final class EncoXSession {
                 state.timestampMs = System.currentTimeMillis();
             }
             notifyStateChanged();
-
-            pollFuture = timerExec.scheduleAtFixedRate(
-                    () -> cmdExec.submit(() -> {
-                        if (!closed) {
-                            queryBatteryAndWearLocked();
-                            notifyStateChanged();
-                        }
-                    }),
-                    POLL_INTERVAL_SEC, POLL_INTERVAL_SEC, TimeUnit.SECONDS);
         } catch (Throwable t) {
             if (!closed) {
                 XposedBridge.log(TAG + "Handshake error: " + t.getMessage());
@@ -361,7 +342,7 @@ public final class EncoXSession {
         parseHoldCycleReply(hold);
         OpoWire.OpoFrame eq = sendAndWait(0x010F, nextSeq(), new byte[0]);
         parseEqReply(eq);
-        OpoWire.OpoFrame feat = sendAndWait(0x010D, 0x00, new byte[]{0x03, 0x04, 0x0B, 0x18});
+        OpoWire.OpoFrame feat = sendAndWait(0x010D, 0x00, new byte[]{0x02, 0x04, 0x18});
         parseFeaturesReply(feat);
         OpoWire.OpoFrame gest = sendAndWait(0x0108, nextSeq(), new byte[0]);
         parseGesturesReply(gest);
@@ -440,10 +421,6 @@ public final class EncoXSession {
 
     public void setWearDetection(final boolean enabled) {
         setFeatureSwitch(0x04, enabled, EncoXContract.CMD_SET_WEAR_DETECTION);
-    }
-
-    public void setGoldenSound(final boolean enabled) {
-        setFeatureSwitch(0x0B, enabled, EncoXContract.CMD_SET_GOLDEN_SOUND);
     }
 
     public void setHiRes(final boolean enabled) {
@@ -561,6 +538,33 @@ public final class EncoXSession {
         });
     }
 
+    private void subscribePushCodesLocked(OpoWire.OpoFrame evtFrame) {
+        boolean hasAdvertised = evtFrame != null
+                && evtFrame.payload != null
+                && evtFrame.payload.length >= 2
+                && evtFrame.payload[0] == 0;
+        int advertisedCount = hasAdvertised ? (evtFrame.payload[1] & 0xFF) : 0;
+        if (hasAdvertised && (advertisedCount == 0 || 2 + advertisedCount > evtFrame.payload.length)) {
+            hasAdvertised = false;
+        }
+        for (int code : DESIRED_PUSH_CODES) {
+            if (closed) return;
+            if (hasAdvertised && !containsByte(evtFrame.payload, 2, advertisedCount, code)) {
+                continue;
+            }
+            sendAndWait(0x0201, nextSeq(), new byte[]{(byte) code});
+        }
+    }
+
+    private static boolean containsByte(byte[] buf, int offset, int length, int target) {
+        for (int i = 0; i < length; i++) {
+            if ((buf[offset + i] & 0xFF) == target) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // --- Wire Parsing ---
 
     private void handlePush0204(byte[] pay) {
@@ -577,16 +581,21 @@ public final class EncoXSession {
             int val = pay[3] & 0xFF;
             if (sub1 == 0x01 && sub2 == 0x01) {
                 synchronized (stateLock) {
-                    state.ancMode = val;
-                    state.timestampMs = System.currentTimeMillis();
+                    if (state.ancMode != val) {
+                        state.ancMode = val;
+                        state.timestampMs = System.currentTimeMillis();
+                        changed = true;
+                    }
                 }
-                changed = true;
             } else if (sub1 == 0x02 && sub2 == 0x01) {
+                int masked = val & EncoXContract.ANC_ALL_MASK;
                 synchronized (stateLock) {
-                    state.ancHoldCycleMask = val & EncoXContract.ANC_ALL_MASK;
-                    state.timestampMs = System.currentTimeMillis();
+                    if (state.ancHoldCycleMask != masked) {
+                        state.ancHoldCycleMask = masked;
+                        state.timestampMs = System.currentTimeMillis();
+                        changed = true;
+                    }
                 }
-                changed = true;
             }
         }
         if (changed) notifyStateChanged();
@@ -613,6 +622,7 @@ public final class EncoXSession {
         if (buf == null || countIdx >= buf.length) return false;
         int count = buf[countIdx] & 0xFF;
         if (count == 0 || countIdx + 1 + count * 2 > buf.length) return false;
+        boolean changed = false;
         synchronized (stateLock) {
             for (int i = 0; i < count; i++) {
                 int part = buf[countIdx + 1 + i * 2] & 0xFF;
@@ -621,47 +631,62 @@ public final class EncoXSession {
                 boolean charging = (raw & 0x80) != 0;
                 int normalized = (level > 0 && level <= 100) ? level : -1;
                 if (part == 0x01) {
-                    if (normalized > 0) {
+                    if (normalized > 0 && (state.leftBattery != normalized || state.leftCharging != charging)) {
                         state.leftBattery = normalized;
                         state.leftCharging = charging;
+                        changed = true;
                     }
                 } else if (part == 0x02) {
-                    if (normalized > 0) {
+                    if (normalized > 0 && (state.rightBattery != normalized || state.rightCharging != charging)) {
                         state.rightBattery = normalized;
                         state.rightCharging = charging;
+                        changed = true;
                     }
                 } else if (part == 0x03) {
-                    if (normalized > 0) {
+                    if (normalized > 0 && (state.caseBattery != normalized || state.caseCharging != charging)) {
                         state.caseBattery = normalized;
                         state.caseCharging = charging;
+                        changed = true;
                     }
                 }
             }
-            state.timestampMs = System.currentTimeMillis();
+            if (changed) {
+                state.timestampMs = System.currentTimeMillis();
+            }
         }
-        return true;
+        return changed;
     }
 
     private boolean applyWearList(byte[] buf, int countIdx) {
         if (buf == null || countIdx >= buf.length) return false;
         int count = buf[countIdx] & 0xFF;
         if (count == 0 || countIdx + 1 + count * 2 > buf.length) return false;
+        boolean changed = false;
         synchronized (stateLock) {
             for (int i = 0; i < count; i++) {
                 int part = buf[countIdx + 1 + i * 2] & 0xFF;
                 int val = buf[countIdx + 2 + i * 2] & 0x07;
-                if (part == 0x01) state.leftWear = val;
-                else if (part == 0x02) state.rightWear = val;
-                else if (part == 0x03) state.caseWear = val;
+                if (part == 0x01 && state.leftWear != val) {
+                    state.leftWear = val;
+                    changed = true;
+                } else if (part == 0x02 && state.rightWear != val) {
+                    state.rightWear = val;
+                    changed = true;
+                } else if (part == 0x03 && state.caseWear != val) {
+                    state.caseWear = val;
+                    changed = true;
+                }
             }
             if (state.leftWear == 0 && state.rightWear == 0 && state.caseWear == 0) {
                 caseClosedHint = true;
             } else if (state.leftWear > 0 || state.rightWear > 0 || state.caseWear > 0) {
                 caseClosedHint = false;
             }
-            state.timestampMs = System.currentTimeMillis();
+            if (changed) {
+                state.timestampMs = System.currentTimeMillis();
+            }
         }
-        return true;
+        return changed;
     }
 
     private String parseProductId(OpoWire.OpoFrame f) {
@@ -748,12 +773,11 @@ public final class EncoXSession {
 
     private boolean applyFeaturePairLocked(int id, boolean val) {
         if (id == 0x04) {
+            if (state.wearDetection == val) return false;
             state.wearDetection = val;
             return true;
-        } else if (id == 0x0B) {
-            state.goldenSound = val;
-            return true;
         } else if (id == 0x18) {
+            if (state.hiRes == val) return false;
             state.hiRes = val;
             return true;
         }
