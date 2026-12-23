@@ -1,42 +1,40 @@
-# 苹方 UI 简（Fonts-iOS26PingFangUISC）字重异常修复与防复发兜底
+# 苹方 UI 简（Fonts-iOS26PingFangUISC）字重校准与统一 XML 映射
 
-针对小米 15（`dada` / Android 17 / HyperOS 4 EEA）安装 KernelSU 模块 `Fonts-iOS26PingFangUISC` 后，因主题商店 `force_restore` 切回 Roboto 导致的粗体爆粗（Heavy）与正文字重层级失调问题。
+针对小米 15（`dada` / Android 17 / HyperOS 4 EEA）安装 KernelSU 模块 `Fonts-iOS26PingFangUISC` 后出现的两类字重问题：
+1. 主题商店 `force_restore` 退回 Roboto 透传模式时，粗体顶满 Heavy（`wght=700`）导致全机爆粗；
+2. 按原小米 `150–700` 阶梯（`100→150`、`400→330`）渲染时，叠加 Android Skia 无 iOS CoreText 光学加粗与深色模式 `MIUI_WGHT_DARKMODE`（正文压低至 `310`），整体对比 iPhone 偏细、最细档（`150`，`一` 仅 `18.1/1000 em`）在 14sp 下不足 1 物理像素。
 
 ## 根因
 
-1. **字体轴坐标系不匹配**：`Fonts-iOS26PingFangUISC` 将 `/system/fonts/Roboto-Regular.ttf` 与 `/product/fonts/MiSansVF.ttf`（含 `MiSansLatinVF.ttf`）均替换为同一份 **苹方 UI 简可变字体**，其 `fvar` `wght` 轴采用**小米 MiSans 坐标系（`150–700`）**，而非 Android/Roboto 标准的 `100–900`（`330`=Regular、`380`=Medium、`450`=Demibold、`520`=Semibold、`630`=Bold、`700`=Heavy）。
-2. **主题商店 `force_restore` 导致 EEA 失去 `MiProFontManager` 映射**：
-   - 主题商店触发恢复默认主题时会清空 `/data/system/theme/fonts/`（删掉 `Misans_Specified.ttf`），并将 `global.is_default_font` 置为 `2`（Roboto 模式），走 `/system_ext/etc/miui_font_fallback.xml`。
-   - HyperOS EEA 的 `FontSettings.isMiuiFontEnabled()` 依赖 `/data/system/theme/fonts/Misans_Specified.ttf` 才会启用小米的字重重映射。
-   - 退回 Roboto 透传模式（`supportedAxes="wght,ital"`）后，Android 直接把标准 `400/700` 喂给 `150–700` 轴的苹方 VF：Bold（`700`）直接顶满 `wght=700`（Heavy 极粗体），Regular（`400`）也比 Medium（`380`）更粗。
+1. **字体轴坐标系与主轴斜率**：`Fonts-iOS26PingFangUISC` 将 `/system/fonts/Roboto-Regular.ttf`、`/system/fonts/RobotoFlex-Regular.ttf` 与 `/product/fonts/MiSans*.ttf` 均硬链为同一份 **苹方 UI 简可变字体**（35.2 MB），其 `fvar` `wght` 轴仅含 `150 / 330 / 700` 三个线性主轴（无 `avar` 曲线）：
+   - `150→330` 段斜率陡峭，`150` 横笔仅 `18.1/1000 em`（约标准 Noto Thin `33.0` 的一半）；
+   - `330` 横笔 `75.0/1000 em`，比 Noto Regular（`81.9`）细约 8–9%，且 Android Skia 缺少 iOS CoreText 的笔划微扩补偿。
+2. **EEA 主题商店周期性 `force_restore` 与深色降细冲突**：
+   - HyperOS EEA 主题商店会周期性触发 `force_restore`，清空 `/data/system/theme/fonts/Misans_Specified.ttf` 并切回 `/system_ext/etc/miui_font_fallback.xml`。
+   - 若强行拉起 `MiProFontManager`，不仅会在开机前 30 分钟被 `miui-framework.jar` 的硬编码 `MIUI_WGHT`（`330`）与 `MIUI_WGHT_DARKMODE`（`310`）覆盖，触发 `force_restore` 后又会跳变至 XML 路径。
 
-## 修复内容（双保险）
+## 修复内容（统一纯 XML 映射 · 方案 A）
 
-1. **开机自护脚本（[`post-fs-data.sh`](post-fs-data.sh)）**
+1. **四份系统字体 XML 全量修补（[`patch_font_xml.py`](patch_font_xml.py)）**
+   - 同步修补 `/system_ext/etc/{miui_font_fallback.xml,miui_fonts.xml,hyper_font_fallback.xml,hyper_fonts.xml}` 中所有苹方替换字族（`Roboto-Regular.ttf`、`RobotoFlex-Regular.ttf`、`MiSansVF_Overlay.ttf`、`MiSansLatinVF.ttf`、`MiSansVF.ttf`、`MiSansTCVF.ttf`、`MiSansJapaneseVF.ttf`、`MiSansKoreanVF.ttf`），写入模块本体与 `meta-overlayfs` 镜像的 `system_ext/etc/`（`u:object_r:system_file:s0`）。
+   - 移除 `supportedAxes` 透传，采用多轮真机实拍校准后的精准平衡 11 档曲线：
+
+| Android/CSS `weight` | 原小米 `wght` | 校准后 `wght` | 对应层级与效果 |
+| --- | --- | --- | --- |
+| `100` | `150` | **`225`** | Thin（补齐细体发虚且不过粗） |
+| `200` | `200` | **`270`** | ExtraLight |
+| `300` | `250` | **`315`** | Light（对齐 iPhone 细体观感） |
+| `350` | `305` | **`355`** | Normal（`mipro-normal`） |
+| `400` | `330` | **`380`** | Regular 正文与副标题（克制饱满，兼顾深浅色模式） |
+| `500` | `380` | **`430`** | Medium（导航栏标题与按钮） |
+| `600` / `700` | `450` | **`485`** | Demibold / Bold（保持与 `380` 正文的清晰反差且不显臃肿） |
+| `800` | `520` | **`555`** | Semibold+ |
+| `900` | `630` | **`635`** | Heavy- |
+| `950` | `700` | **`700`** | Heavy |
+
+2. **开机纯 XML 路径统一脚本（[`post-fs-data.sh`](post-fs-data.sh)）**
    - 部署至 `/data/adb/modules/Fonts-iOS26PingFangUISC/post-fs-data.sh`。
-   - 在未手动应用第三方主题字体（无 `MI_Theme_VF.ttf` / `Roboto-Regular.ttf`）时，自动维护：
-     - `/data/system/theme/fonts/Misans_Specified.ttf`（`system_theme:system_theme`，`0644`，`u:object_r:theme_data_file:s0`）
-     - `/data/system/fonts/theme_webview/{Roboto-Regular.ttf,font_fallback.xml,fonts.xml}` 指向 `MiSansLatinVF.ttf`、`hyper_font_fallback.xml`、`hyper_fonts.xml`
-   - 保持 `MiProFontManager` 持续开启（系统渲染 100% 为替换后的苹方 VF，并保留粗细滑块与深色模式字重光学微调）。
-
-2. **Roboto 回退配置兜底（[`patch_font_xml.py`](patch_font_xml.py)）**
-   - 修补 `/system_ext/etc/miui_font_fallback.xml`（4 个 Roboto/RobotoFlex 字族）与 `/system_ext/etc/miui_fonts.xml`（3 个字族），同时写入模块本体与 `meta-overlayfs` 镜像的 `system_ext/etc/`（`u:object_r:system_file:s0`）。
-   - 移除 `supportedAxes` 透传，显式映射 11 档苹方 `wght` 阶梯：
-
-| Android/CSS `weight` | 苹方 VF `wght` | 对应字重 |
-| --- | --- | --- |
-| `100` | `150` | Thin |
-| `200` | `200` | ExtraLight |
-| `300` | `250` | Light |
-| `350` | `305` | Normal |
-| `400` | `330` | Regular |
-| `500` | `380` | Medium |
-| `600` / `700` | `450` | Demibold / Bold |
-| `800` | `520` | Semibold |
-| `900` | `630` | Heavy- |
-| `950` | `700` | Heavy |
-
-   以后即使主题商店再次 `force_restore` 切回 Roboto，全机字粗也不会再爆粗。
+   - 未手动安装第三方主题字体（无 `MI_Theme_VF.ttf` / `Roboto-Regular.ttf`）时，确保移除 `Misans_Specified.ttf` 并将 `/data/system/fonts/theme_webview/` 软链稳定指向 `Roboto-Regular.ttf`、`miui_font_fallback.xml` 与 `miui_fonts.xml`，与主题商店默认态一致，彻底消除深色模式压细与 `force_restore` 跳变。
 
 ## 使用方法
 
@@ -45,3 +43,5 @@
 ```bash
 ./apply-font-fix.sh
 ```
+
+执行后重启设备即可让 Zygote、`SystemFonts` 与全机应用统一生效。
