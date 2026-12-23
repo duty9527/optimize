@@ -23,6 +23,8 @@
 | `enco-x-hyperos/` | 自研 LSPosed 模块：初代 OPPO Enco X 系统级控制适配（蓝牙/妙享/超级岛/设置页） | ✅ 源码 |
 | `pandaer-air-pro-3-hyperos/` | 自研 LSPosed 模块：PANDAER Air Pro 3 系统级控制适配（蓝牙/妙享/超级岛/设置页 + 自定义图标） | ✅ 源码 |
 | `dingtalk/` | LSPosed 模块：钉钉防撤回 `1.4-dev`（基于 `kazutoiris/anti-dingtalk-recall` 二次开发，全动态签名定位 + 静默防已读 + 前台保活） | ✅ 源码 |
+| `applinks-opt/` | 全机 App Links 系统级校准脚本（类 iOS Universal Links 直达 + 冲突清理 + 32 项端到端验证） | ✅ 脚本 |
+| `x-article-deeplink-fix/` | 自研 LSPosed 模块：修复 X Android `12.19.x` 缺失 `/{handle}/article/{id}` 与 `/i/article/{id}` 深度链接路由 | ✅ 源码 |
 | `AGENTS.md` | 工作区规范（Android 17 / LSPosed v2.2.3 安装与开发避坑指南） | ✅ 规范 |
 | `backup-critical-partitions.sh` | 关键分区备份脚本 | ✅ |
 | `backups/` | 分区备份输出目录 | ❌ |
