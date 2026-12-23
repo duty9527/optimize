@@ -12,6 +12,7 @@
 | 2026-10-15 | 首次分区备份输出 | 完成 |
 | 2026-12-18 | **dada-airdrop**：从小米 17 Pro Max（`popsicle`）参考实现移植快传 <-> AirDrop 互通 | 进行中（见下） |
 | 2026-12-21 | **dada-airdrop**：修复 WCN7851 Peach v2 RX multi-buffer `phy_ppdu_id=0` 卡顿根因及 `PF_PACKET` TX 队满 EAGAIN，部署最终 `.ko` 与 `service.sh` | 完成并实测验收 |
+| 2026-12-22 | **钉钉防撤回 `1.4-dev` 动态适配（9.0.15.6）与后台强保活**：排查 12-21 晚撤回部分失效根因为升级 `9.0.15.6` 后 10 处混淆 Hook 报 `NoSuchMethodError` 且进程离线被 `UMMS`/`Greezer` 杀/冻结；重构 `com.dingtalk.recall.dev` 改为按签名/特征动态定位（`MessageCache`/`MessageDs ftj`/`d.V`/`ixj`/`BaseCombinedModel`），补齐 RPC `bulkMerge`/`DBManager.replace` 防覆盖、已撤回消息 `ignoreRead`/`iHaveRead`/`read`/`viewMessage` 静默防回执与 `LivePlayForegroundServiceV2` 静音前台保活（移除 `canRecall`）；同步配置 HyperOS 四项系统保活（`noRestrict` + Doze 白名单 + 自启动 + 最近任务加锁） | 已完成并实测验收 |
 | 2026-12-22 | **全机优化与规范落地**：GKD 订阅切换至 `id667` v668 + Root 模式分层调优；全机清零 `incremental-fs`（重装 `MoseyNetFix`、`MiPush`、`HyperOSTopResumedFix` v1.1 落盘 `f2fs`）；清理 `/data/local/tmp` 402MB（含 `frida-server`）与 3 个 LinkSheet 测试包；优化国内 `captive_portal`、隐私广告、后台限制与动画；落地 [`AGENTS.md`](AGENTS.md) | 已完成 |
 | 2026-12-22 | **`altdb` 纯 USB ADB 切换与去开发者选项**：热安装 `altdb v0.4.0`，预置本机公钥并配置仅 USB 模式（`usb: "always"`、`mdns_enabled: false`、`interfaces: ["usb-only"]`），卸载「我不是开发者」（`top.ltfan.notdeveloper`），关闭原生 `adb_enabled` 与 `development_settings_enabled`；Mac 侧持久化 `ADB_LIBUSB=1` 规避 IOKit 清管道竞态，实测 `adb devices`/`shell`/`push`/`pull` 与稳定性通过 | 已完成并实测验收 |
 | 2026-12-22 | **`recents-no-clear` 去除多任务底部「全部关闭」按钮**：反汇编 `com.miui.home`（`801029248`）Flutter AOT `libapp.so`，定点修补 2 处函数入口（共 16 字节），通过 KernelSU `meta-overlayfs` 挂载至 `/product/priv-app/MiuiHome/lib/arm64/libapp.so`（不改动 APK 与 v3 签名），附开机 SHA-256 自动防变砖禁用保护 | 已完成并实测验收 |
@@ -132,6 +133,17 @@ adb shell "su -c 'cat /sys/module/qca_cld3_peach_v2/parameters/awdl_status'"
   - RX（Mac → 小米 15）：`0.46 MB/s`（最大卡顿 `12.37s`，`ppdu_mismatch=5105 / ppdu_skip=42`）→ **`1.43–2.87 MB/s`**（最大卡顿 `0.18–0.62s`，`ppdu_from_reo=100%`，`ppdu_skip=0`，峰值 16 MB 5.58s = `2.87 MB/s`）。
   - TX（小米 15 → Mac）：`1.08 MB/s`（最大卡顿 `2.56s`，`PcapError/Try again` + `Failed to queue=276`）→ **`1.66–1.71 MB/s`**（最大卡顿 `0.12–0.84s`，`PcapError=0`、`Failed to queue=0`、`Bizarre=0`、`disc=0`）。
 - **参数说明**：`awdl_addba_resp_mode=0` 为默认（`mode=1` 拒绝 ADDBA 实测均速相近且可运行时热切，`mode=2` 已废弃因 119O 不发 HW BA）；`service.sh` 保留 `3x 3839B` 兼顾 Ch 149 Wi-Fi 7 MLO 并发稳定（无 MLO 并发时可按需调至 `7x 7935B`）。
+
+### 钉钉防撤回 `1.4-dev` 适配与后台强保活（2026-12-22）
+
+- **问题根因**：钉钉于 `2026-12-16` 升级至 `9.0.15.6 (1029)` 后，原 `com.dingtalk.recall.dev 1.3-dev`（针对 `8.3.6`）的 10 处硬编码混淆 Hook（`MessageCache.I0/K0/c0/i0/F`、`d.P`、`mug.onReceived`、`hk4`、`o9h`）全部报 `NoSuchMethodError`，仅剩 `MessageImpl.recallStatus/shieldStatus → 0` 生效；叠加 `Greezer` 息屏冻结断网与 `UMMS` 多次强杀（`umms_selfcheck`，`groupAdj=711/747`），导致离线期间“先发后撤”及历史补齐覆盖全部漏抓。
+- **模块改造**（目录 [`dingtalk/`](dingtalk/)，主入口 [`XposedModule.java`](dingtalk/app/src/main/java/com/dingtalk/recall/XposedModule.java)，`1.4-dev` `versionCode=5`，落盘 `f2fs`）：
+  - **全动态签名/特征定位**：`MessageCache` 单例与读写/合并方法（`lookup=4, insert=3, bulkMerge=1, contentUpdate=7`）、从字段反查 `MessageDs` 基类（`ftj`）统一拦截 `ContentValues` 中 `recall=1`/`shieldStatus=1` 写库、`d.V(4 args)` 叶子转换、`SyncPackageDataHandler` 动态发现 `type=1001` 处理器（`ixj.onReceived`）及 `BaseCombinedModel` 构造与子类更新。
+  - **防覆盖与隐蔽加固**：补齐 RPC 分页 `bulkMerge` / `DBManager.replace` 原文还原；持久化记录已拦截撤回消息 `cid|mid`（`SharedPreferences` 上限 2048 条），对其在 `ignoreRead`/`iHaveRead` 返回 `true` 并屏蔽 `read`/`viewMessage` 避免向服务端上报异常已读；移除 `canRecall() → true`。
+  - **静音前台服务保活**：复用钉钉清单内 `foregroundServiceType="mediaPlayback"`（无 6 小时超时限制）的 `LivePlayForegroundServiceV2`，通过专属 Intent 启动 `IMPORTANCE_MIN` 独立通道 `anti_recall_keepalive`（`START_STICKY`，可在系统通知管理中单独关闭该类别隐藏通知而不降级保活）。
+- **系统保活配置与实测验收**：
+  - HyperOS 4 项齐配：PowerKeeper `bgControl=noRestrict`（入 Greezer `import` 名单）、`deviceidle whitelist +com.alibaba.android.rimet`、自启动 `MIUIOP(10008)=allow`（入 Greezer `AutoStart`）及 `settings system locked_apps` 最近任务加锁。
+  - 实测验收（12-22 下午至 12-23 上午）：`0` 条 Hook 失败；12-22 `16:08` 与 `19:05` 两波真实撤回均完整触发 `ixj` 预存 → `d.V` 还原 → `ftj.f` 拦库并持久化（累计 6 条已拦截记录）；12-22 `22:48` 至 12-23 `10:44` 夜间整晚连续存活 **11 小时 56 分钟**，`oom_score_adj=200` 稳定保活。
 
 ### 全机体检、GKD 调优与 LSPosed 非增量修复（2026-12-22）
 

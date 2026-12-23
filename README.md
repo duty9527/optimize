@@ -22,6 +22,7 @@
 | `recents-no-clear/` | 自研 KernelSU 模块：去除 HyperOS 4 多任务底部「全部关闭」按钮 | ✅ 源码 |
 | `enco-x-hyperos/` | 自研 LSPosed 模块：初代 OPPO Enco X 系统级控制适配（蓝牙/妙享/超级岛/设置页） | ✅ 源码 |
 | `pandaer-air-pro-3-hyperos/` | 自研 LSPosed 模块：PANDAER Air Pro 3 系统级控制适配（蓝牙/妙享/超级岛/设置页 + 自定义图标） | ✅ 源码 |
+| `dingtalk/` | LSPosed 模块：钉钉防撤回 `1.4-dev`（基于 `kazutoiris/anti-dingtalk-recall` 二次开发，全动态签名定位 + 静默防已读 + 前台保活） | ✅ 源码 |
 | `AGENTS.md` | 工作区规范（Android 17 / LSPosed v2.2.3 安装与开发避坑指南） | ✅ 规范 |
 | `backup-critical-partitions.sh` | 关键分区备份脚本 | ✅ |
 | `backups/` | 分区备份输出目录 | ❌ |
@@ -57,7 +58,7 @@ Gboard `18.8.3` 本地打补丁（`jasonwu1994/Gboard-patches v5.1.1`，Morphe v
 
 - 参考实现：<https://github.com/AotianNeo/QuickShare-AirDrop-Xiaomi17ProMax>（`dada-airdrop/ref-aotian/`）
 - AOSP `wonder` 模块：<https://android.googlesource.com/kernel/common-modules/wonder>（`aosp-wonder/`）
-- 相关项目：zxd0980/QuickShare-AirDrop-PLJ110、nullhorizon243/QuickShare-AirDrop-PMA110、Th0rgal/qualcomm-airdrop、thelok1s/mosey-extended
+- 相关项目：zxd0980/QuickShare-AirDrop-PLJ110、nullhorizon243/QuickShare-AirDrop-PMA110、Th0rgal/qualcomm-airdrop、thelok1s/mosey-extended、kazutoiris/anti-dingtalk-recall（`dingtalk/` 上游基线 `e25928a`）
 
 ## 许可证
 

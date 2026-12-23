@@ -51,3 +51,5 @@ __pycache__/
 # Build output dirs
 build/
 out/
+.gradle/
+!/dingtalk/gradle/wrapper/gradle-wrapper.jar
