@@ -7,7 +7,7 @@
 
 | 日期 | 事项 | 状态 |
 | --- | --- | --- |
-| 2026-09-07 | GboardWu：Gboard 18.0.3 本地打补丁（jasonwu1994 3.10.0，40 补丁全部成功），与原版共存 | 已安装，输入法实际增强功能待验证 |
+| 2026-09-07 | GboardWu：Gboard 18.0.3 本地打补丁（jasonwu1994 3.10.0，40 补丁全部成功），与原版共存 | 已于 12-23 升级至 18.8.3 + v5.1.1 并验收 |
 | 2026-10-10 | 备份关键分区脚本 `backup-critical-partitions.sh`；提取 HyperOS 系统镜像（os4-cn / os4-eea） | 完成 |
 | 2026-10-15 | 首次分区备份输出 | 完成 |
 | 2026-12-18 | **dada-airdrop**：从小米 17 Pro Max（`popsicle`）参考实现移植快传 <-> AirDrop 互通 | 进行中（见下） |
@@ -17,6 +17,8 @@
 | 2026-12-22 | **`recents-no-clear` 去除多任务底部「全部关闭」按钮**：反汇编 `com.miui.home`（`801029248`）Flutter AOT `libapp.so`，定点修补 2 处函数入口（共 16 字节），通过 KernelSU `meta-overlayfs` 挂载至 `/product/priv-app/MiuiHome/lib/arm64/libapp.so`（不改动 APK 与 v3 签名），附开机 SHA-256 自动防变砖禁用保护 | 已完成并实测验收 |
 | 2026-12-22 | **`enco-x-hyperos` 初代 OPPO Enco X 系统级控制适配**：真机实测 `061410` 完整 OPO v1 RFCOMM 协议，自研零 Gradle LSPosed 模块接入 `com.android.bluetooth`、`com.milink.service`（融合设备中心三电量+降噪）、`com.xiaomi.bluetooth`（超级岛焦点通知）与 `com.android.settings`（蓝牙详情页接管与深浅色极简控制页），无桌面图标且落盘 `f2fs` | 已完成并实测验收 |
 | 2026-12-23 | **`pandaer-air-pro-3-hyperos` PANDAER Air Pro 3 系统级控制适配**：真机实测 `062012`（BES + LHDCv5）OPO v1 RFCOMM 全套协议，自研零 Gradle LSPosed 模块接入 4 个系统进程（含 MiLink `:ui` `BluetoothServiceClient` 去重修复、48dp 紧凑降噪胶囊、动态低音强度步进器、手势 `0x04` 保护与自定义赛博自适应图标），落盘 `f2fs` 并卸除手机端 `com.encox.hyperos`（仓库保留源码） | 已完成并实测验收 |
+| 2026-12-23 | **全机遥测/检测组件收口与 WPS Lite 去重**：关闭 Google 使用情况与诊断（`multi_cb=0` + CE/DE `usagereporting.xml`）、移除 `statsd` 全部 4 组 GMS 遥测策略并停删 107 MB `perfetto`/`stats-data` 采集缓存；双空间停用并清空 Google 广告 ID；关闭 Play 保护与未知 APK 上传；禁用高通 `com.qti.qcc` / `workloadclassifier`、`federatedcompute`、`kryten`、`catchlog`、`mtb` 共 6 项闲置遥测/诊断件；卸载重复旧版 `cn.wps.moffice_eng.xiaomi.lite`，保留系统默认 `cn.wps.xiaomi.abroad.lite` | 已完成并实测验收 |
+| 2026-12-23 | **`GboardWu` 升级至 `18.8.3 + patches v5.1.1` 并清偿技术债**：拉取 `Morphe v2.8.0`、`Gboard-patches v5.1.1` 与官方签名的 Gboard `18.8.3.1022711984-release-arm64-v8a`（46/46 补丁成功），复用 `morphe-data/morphe.keystore` 原签名 `--no-incremental -r` 覆盖安装落盘 `f2fs`；重编 `speed-profile` 消除 `kOatBootImageOutOfDate`；彻底卸载原版 Gboard 更新与用户包（释放约 488 MB 空间及常驻内存）；真机冷启动零崩溃、词库与补丁钩子全绿 | 已完成并实测验收 |
 
 ## dada-airdrop 移植进展（2026-12-18）
 
@@ -58,7 +60,7 @@ awdl_rate_mbps=54 awdl_wondertap_apply_rate=0
 - [x] **119O FW/Mac 丢弃 7KB A-MSDU 帧（已绕过）**：`MoseyNetFix` 继续强制 `daemon_amsdu=false`；改为驱动侧 `awdl_amsdu=2`（7935B）配合 `awdl_peer_assoc=1` + VHT 40 MHz 2SS MCS9 后，`119O` FW 实测 `disc=+0`、`noack=0.99%` 零丢弃。
 - [x] **高速率 A-MSDU 路径已启用（2026-12-20）**：安卓 → iPhone TX 实测 **1.80–1.95 MB/s**；iPhone → 安卓 RX 稳定在 **1.6–1.7 MB/s**（受限于 `119O` FW `WMI_ADDBA_SET_RESP` 返回 `setresp=16` / `E_NOSUPPORT` 及对端 AWDL 时隙占空比）。
 - [x] **`MoseyNetFix` APK 已重编安装（2026-12-21）**：已使用原签名 keystore（备份至 `dada-airdrop/mosey-netfix/debug.keystore`）在 Mac 重编 `MoseyNetFix-v1.8.apk`（SHA-256 `c48e333875b237f221792091c614e248a77bd976c33ea7907d8a5f5361ca7aec`）并 `adb install -r` 覆盖安装，保留 LSPosed 作用域，已生效。
-- [ ] GboardWu 输入法实际增强功能尚未在真机完整验证。
+- [x] **GboardWu 升级与真机验收完成（2026-12-23）**：已从 `18.0.3 + 3.10.0` 原签名覆盖升级至 `18.8.3.1022711984-release-arm64-v8a + Gboard-patches v5.1.1`（46/46 补丁成功，落盘 `f2fs`、`speed-profile` AOT `kOatUpToDate`、零崩溃、词库/双拼/剪贴板完整保留，并卸载原版 Gboard 释放 488 MB）。注：因改包名自签名受 GMS `GoogleCertificatesRslt` 限制，如需使用 `AI Writing Tools` 须在设置中切至自定义 API 后端。
 
 ## 当前问题（2026-12-20）
 
@@ -160,3 +162,16 @@ adb shell "su -c 'cat /sys/module/qca_cld3_peach_v2/parameters/awdl_status'"
 - **模块工程**：[`pandaer-air-pro-3-hyperos/`](pandaer-air-pro-3-hyperos/)（`com.pandaer.hyperos`，零 Gradle、约 83 KB、无桌面图标，配深空蓝 + 霓虹青声波 + 标志性橙色尾柄点缀的自适应矢量图标）。
 - **协议实测**：真机直连 `PANDAER Air Pro 3`（产品码 `062012`，FW `111.111.111`，RFCOMM `0000079a-d102-11e1-9b23-00025b00a5a5`）验证全部指令：自主推送 `0x0204`、三电量 `0x0106`、佩戴 `0x0109`、6 态降噪位图 `01/02/04/08/10/20`（关闭/通透/轻度/深度/中度/智能，未佩戴返回 `0x0E`）与共享长按范围、4 档 EQ（`0..3`）、动态低音与低音强度 `0x0124`/`0x041B FB 05`（`-5..+5`）、6 项功能开关（佩戴检测/游戏模式/双设备/抗风噪/空间音效/动态低音）、11 项手势表（写 `0x0401` 时过滤 `side=0x04` 避免覆写左右耳 `act=05`）与双耳响铃 `0x0400`。
 - **4 进程联调与修复**：接入 `com.android.bluetooth`、`com.milink.service`、`com.xiaomi.bluetooth`（超级岛）与 `com.android.settings`（蓝牙列表 `>` 无缝接管 + `蓝牙详情` 无环回退）。实测发现 `com.milink.service:ui` 中 `BluetoothServiceClient` 在 2 ms 后重复上报 `third_headset` 覆写 `BluetoothDeviceObserver` 的 `headset` 记录，在 `MiLinkHook` 的 `:ui` 进程补充 `checkDuplicateWithHeadset` 去重 Hook 后，控制中心完整展示三电、原生白耳图标、`Play sound`、音量条、48dp 紧凑三态降噪胶囊与 `Additional settings` 跳转；全进程零异常且落盘 `f2fs`。手机端已卸载 `com.encox.hyperos`，仓库内保留 `enco-x-hyperos/`。
+
+### 全机遥测/检测组件审计与收口（2026-12-23）
+
+- **Google 使用情况与诊断归零**：设置 `global.multi_cb=0`、`send_action_app_error=0`（global/secure），同步修改 GMS CE 与 DE 两处 `usagereporting.xml` 中 `OptInUsageReporting=false`（重启 GMS 复核不回弹）；执行 `cmd stats config remove` 移除全部 4 组 GMS 遥测策略（核验 `0 Active Configs`）；终止后台 `perfetto` 采集并清理 `/data/misc/perfetto-traces/profiling`（71 MB → 3.5 KB）与 `/data/misc/stats-data`（36 MB → 4 KB），共释放约 107 MB。
+- **Google 广告 ID 与 Play 保护**：删除 `global.ad_aaid`，主空间（User 0）与双开（User 999）GMS `adid_settings.xml` 均置为 `enable_limit_ad_tracking=true` 并清除 `adid_key`；设置 `global.package_verifier_enable=0`、`package_verifier_user_consent=-1`、`upload_apk_enable=0`、`secure.package_verifier_state=0` 及 Play 商店 `verify_apps_global_shared_prefs.xml` 中 `upload_apk_enable=0`（保留 `com.google.android.verifier` 与无代码元数据占位包 `com.google.mainline.telemetry` 不强删以防影响 Android 17 侧载校验与系统更新）。
+- **厂商闲置遥测/诊断组件禁用**：禁用 `com.qti.qcc`（`pm disable`，带 `PERSISTENT` 标记，下次重启后彻底不再拉起）、`com.qualcomm.qti.workloadclassifier`、`com.google.android.federatedcompute`、`com.wdstechnology.android.kryten`、`com.bsp.catchlog`、`com.xiaomi.mtb`（`com.google.android.sdksandbox` 为框架必备运行库不可禁用，因 `adservices` 已移除，保持 0 进程 0 流量）。
+- **WPS Lite 去重**：卸载未使用的旧版 Play 商店副本 `cn.wps.moffice_eng.xiaomi.lite`（`targetSdk=30`，释放约 24 MB），保留系统默认 EEA 版 `cn.wps.xiaomi.abroad.lite`（`targetSdk=35`）。
+
+### GboardWu 升级与真机验收（2026-12-23）
+
+- **构建与签名**：下载 `Morphe Desktop v2.8.0`、`jasonwu1994/Gboard-patches v5.1.1` 与官方原版 `Gboard 18.8.3.1022711984-release-arm64-v8a`（`versionCode=176125038`，`apksigner` 核验 Google 证书 `7ce83c1b...` / `f0fd6c5b...` 与原版一致）；复用 `gboard-build/morphe-data/morphe.keystore`（SHA-256 `49029f712da51c484207bf71fbc1aa4d599326cbc3dc3071187b621035059080`）本地完成 **46/46 补丁**打包签名（新增磨砂玻璃、第二行工具栏点击自动收起、下滑收起键盘、Shift+Backspace 前删、自定义主题、振动强度控制、备份恢复剪贴板建议修复等）。
+- **部署与优化**：`adb install --no-incremental -r` 覆盖安装并核验落盘 `f2fs`；执行 `cmd package compile -m speed-profile -f dev.jason.com.google.android.inputmethod.latin` 解决旧版 `kOatBootImageOutOfDate` 问题（`artd` 实测 `kOatUpToDate`）；清空原版 Gboard 数据并执行 `pm uninstall-system-updates` + `pm uninstall --user 0` 彻底移除原版（释放 336 MB 数据 + 152 MB 更新包，共约 488 MB，保留 `/product` 底层占位，必要时可 `pm install-existing` 瞬时恢复）。
+- **真机验收**：冷启动 `dev.jason.com.google.android.inputmethod.latin`（`app_version=176125038`）**零崩溃**，`logcat` 确认 `GboardPatches` 钩子正常注入，`PersonalDictionary.db`（488 KB）、`user_dict_3_3`（453 KB）、`shortcuts_dict_3_3`（2.3 MB）、`gboard_clipboard.db`（20 KB）与 `shuangpin_ziranma` 配置 100% 保留。同步清理 `gboard-build/` 旧版冗余二进制并更新 [`gboard-build/README.md`](gboard-build/README.md)、[`gboard-build/rebuild.sh`](gboard-build/rebuild.sh) 与 [`gboard-build/SHA256SUMS`](gboard-build/SHA256SUMS)。

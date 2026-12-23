@@ -47,7 +47,7 @@
 
 ### 2. gboard-build（GboardWu）
 
-Gboard 18.0.3 本地打补丁（jasonwu1994/Gboard-patches 3.10.0），包名 `dev.jason.com.google.android.inputmethod.latin`，与原版共存。详见 `gboard-build/README.md`。
+Gboard `18.8.3` 本地打补丁（`jasonwu1994/Gboard-patches v5.1.1`，Morphe v2.8.0，46 补丁全部成功），包名 `dev.jason.com.google.android.inputmethod.latin`，复用原签名覆盖安装，已彻底卸载原版 Gboard。详见 [`gboard-build/README.md`](gboard-build/README.md)。
 
 ### 3. 备份
 
