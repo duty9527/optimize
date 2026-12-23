@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Deep PANDAER obsidian-navy base gradient -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="12"
+                android:startY="6"
+                android:endX="98"
+                android:endY="102">
+                <item android:offset="0.0" android:color="#FF1E293B" />
+                <item android:offset="0.52" android:color="#FF111827" />
+                <item android:offset="1.0" android:color="#FF090D16" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft ambient cyan glow behind earbuds -->
+    <path android:pathData="M54,52 m-36,0 a36,36 0 1,0 72,0 a36,36 0 1,0 -72,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="48"
+                android:gradientRadius="36">
+                <item android:offset="0.0" android:color="#4038BDF8" />
+                <item android:offset="0.55" android:color="#163482FF" />
+                <item android:offset="1.0" android:color="#00090D16" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle warm PANDAER orange glow at lower right -->
+    <path android:pathData="M78,80 m-26,0 a26,26 0 1,0 52,0 a26,26 0 1,0 -52,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="78"
+                android:centerY="80"
+                android:gradientRadius="26">
+                <item android:offset="0.0" android:color="#33FF6B1A" />
+                <item android:offset="1.0" android:color="#00090D16" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle precision acoustic ring accents -->
+    <path
+        android:pathData="M54,54 m-33,0 a33,33 0 1,0 66,0 a33,33 0 1,0 -66,0"
+        android:fillColor="#00000000"
+        android:strokeColor="#1A94A3B8"
+        android:strokeWidth="0.9" />
+    <path
+        android:pathData="M24,78 A38,38 0 0,0 84,78"
+        android:fillColor="#00000000"
+        android:strokeColor="#2838BDF8"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round" />
+</vector>

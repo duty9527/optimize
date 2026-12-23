@@ -16,6 +16,7 @@
 | 2026-12-22 | **`altdb` 纯 USB ADB 切换与去开发者选项**：热安装 `altdb v0.4.0`，预置本机公钥并配置仅 USB 模式（`usb: "always"`、`mdns_enabled: false`、`interfaces: ["usb-only"]`），卸载「我不是开发者」（`top.ltfan.notdeveloper`），关闭原生 `adb_enabled` 与 `development_settings_enabled`；Mac 侧持久化 `ADB_LIBUSB=1` 规避 IOKit 清管道竞态，实测 `adb devices`/`shell`/`push`/`pull` 与稳定性通过 | 已完成并实测验收 |
 | 2026-12-22 | **`recents-no-clear` 去除多任务底部「全部关闭」按钮**：反汇编 `com.miui.home`（`801029248`）Flutter AOT `libapp.so`，定点修补 2 处函数入口（共 16 字节），通过 KernelSU `meta-overlayfs` 挂载至 `/product/priv-app/MiuiHome/lib/arm64/libapp.so`（不改动 APK 与 v3 签名），附开机 SHA-256 自动防变砖禁用保护 | 已完成并实测验收 |
 | 2026-12-22 | **`enco-x-hyperos` 初代 OPPO Enco X 系统级控制适配**：真机实测 `061410` 完整 OPO v1 RFCOMM 协议，自研零 Gradle LSPosed 模块接入 `com.android.bluetooth`、`com.milink.service`（融合设备中心三电量+降噪）、`com.xiaomi.bluetooth`（超级岛焦点通知）与 `com.android.settings`（蓝牙详情页接管与深浅色极简控制页），无桌面图标且落盘 `f2fs` | 已完成并实测验收 |
+| 2026-12-23 | **`pandaer-air-pro-3-hyperos` PANDAER Air Pro 3 系统级控制适配**：真机实测 `062012`（BES + LHDCv5）OPO v1 RFCOMM 全套协议，自研零 Gradle LSPosed 模块接入 4 个系统进程（含 MiLink `:ui` `BluetoothServiceClient` 去重修复、48dp 紧凑降噪胶囊、动态低音强度步进器、手势 `0x04` 保护与自定义赛博自适应图标），落盘 `f2fs` 并卸除手机端 `com.encox.hyperos`（仓库保留源码） | 已完成并实测验收 |
 
 ## dada-airdrop 移植进展（2026-12-18）
 
@@ -153,3 +154,9 @@ adb shell "su -c 'cat /sys/module/qca_cld3_peach_v2/parameters/awdl_status'"
   1. **移除「黄金听感」（`0x0B`）**：核实 OPO v1 `0x0403 0B 01` 启用未在闪存 `0x0115`/`0x040E` 校准的 DSP 双二阶听感滤波器会导致无声；已从控制页、协议状态及指令总线完全移除（并先下发 `0B 00` 复位当前连接耳机）。
   2. **压缩融合设备中心降噪药丸**：在 `com.milink.service:ui` 中通过签名匹配 Hook `HeadSetsDetail` 绑定与高度计算方法（仅限 Enco X），将 `anc_select_card` 高度固定为 `48dp`、图标 `18dp`、标签单行 `10.5sp`（`en-US` 下 `"Noise cancellation"` 简写为 `"Noise cancel"` 防折行），并同步扣减 `HeadSetsDetail` 面板动画高度。
   3. **电量掉得快排查与待机省电优化**：真机 `dumpsys bluetooth_manager` + LSPosed 日志证实电量协议（OPO `0x0204` 与原生 HFP 误差 3 ms 完全一致）无误，主因为初代耳机 44 mAh 电芯老化（AAC 下 17m41s 同步掉电 60%、入盒 19m 充 +70% 盒仅掉 10%）；同时修复 3 处模块侧无效唤醒——移除 180s 周期轮询（避免每 3 分钟将 ACL 从 `sniff` 唤醒 8s）、`0x0201` 仅按 `0x8200` 交集订阅 `01/02/03`（去掉未用 `08`/`F1`）、对重复状态广播与 `ACTION_REQUEST_STATE` 去重节流。使用原 Mac `debug.keystore` 原地 `--no-incremental -r` 覆盖安装并验证落盘 `f2fs`。
+
+### PANDAER Air Pro 3 系统级控制适配（2026-12-23）
+
+- **模块工程**：[`pandaer-air-pro-3-hyperos/`](pandaer-air-pro-3-hyperos/)（`com.pandaer.hyperos`，零 Gradle、约 83 KB、无桌面图标，配深空蓝 + 霓虹青声波 + 标志性橙色尾柄点缀的自适应矢量图标）。
+- **协议实测**：真机直连 `PANDAER Air Pro 3`（产品码 `062012`，FW `111.111.111`，RFCOMM `0000079a-d102-11e1-9b23-00025b00a5a5`）验证全部指令：自主推送 `0x0204`、三电量 `0x0106`、佩戴 `0x0109`、6 态降噪位图 `01/02/04/08/10/20`（关闭/通透/轻度/深度/中度/智能，未佩戴返回 `0x0E`）与共享长按范围、4 档 EQ（`0..3`）、动态低音与低音强度 `0x0124`/`0x041B FB 05`（`-5..+5`）、6 项功能开关（佩戴检测/游戏模式/双设备/抗风噪/空间音效/动态低音）、11 项手势表（写 `0x0401` 时过滤 `side=0x04` 避免覆写左右耳 `act=05`）与双耳响铃 `0x0400`。
+- **4 进程联调与修复**：接入 `com.android.bluetooth`、`com.milink.service`、`com.xiaomi.bluetooth`（超级岛）与 `com.android.settings`（蓝牙列表 `>` 无缝接管 + `蓝牙详情` 无环回退）。实测发现 `com.milink.service:ui` 中 `BluetoothServiceClient` 在 2 ms 后重复上报 `third_headset` 覆写 `BluetoothDeviceObserver` 的 `headset` 记录，在 `MiLinkHook` 的 `:ui` 进程补充 `checkDuplicateWithHeadset` 去重 Hook 后，控制中心完整展示三电、原生白耳图标、`Play sound`、音量条、48dp 紧凑三态降噪胶囊与 `Additional settings` 跳转；全进程零异常且落盘 `f2fs`。手机端已卸载 `com.encox.hyperos`，仓库内保留 `enco-x-hyperos/`。
