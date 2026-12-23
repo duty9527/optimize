@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """
-将 HyperOS 4 (EEA) 的 miui_font_fallback.xml、miui_fonts.xml 以及 hyper_font_fallback.xml、
-hyper_fonts.xml 中的苹方 UI 简（Fonts-iOS26PingFangUISC，MiSans 坐标系 wght 150-700）相关字族
+将 HyperOS 4 (EEA) 的 6 份系统字体配置 XML：
+  - /system_ext/etc/{miui_font_fallback.xml, miui_fonts.xml, hyper_font_fallback.xml, hyper_fonts.xml}
+  - /product/etc/{mi_fonts_customization.xml, misans_variable_fonts.xml}
+中的苹方 UI 简（Fonts-iOS26PingFangUISC，MiSans 坐标系 wght 150-700）相关字族
 统一修补为对齐 iPhone 实拍观感的精准平衡 11 档映射：
   100→275, 200→310, 300→345, 350→365, 400→380, 500→405,
   600/700→435, 800→450, 900→510, 950→600
-既彻底消除 Android 透传模式下的粗体爆粗与伪粗体糊笔，也补偿 330 以下陡峭衰减、兼顾细体清晰度与正文/中等/粗体/通知标题的克制层级。
+关键点：Zygote 启动时 Typeface.loadPreinstalledSystemFontMap() 会调用
+MiCustomizedFonts.buildMiCustomizedFonts() 追加解析 /product/etc/mi_fonts_customization.xml
+与 /product/etc/misans_variable_fonts.xml（prepend lang="zh-Hans"/"en"/"ja"/"ko"/"zh-Hant"），
+若漏补这两份文件，所有 zh-Hans 等 locale 视图（微信朋友圈、抖音 DuxTextView 等）都会绕过
+miui_font_fallback.xml 直接回退到 supportedAxes="wght" 原值透传（600→600、700→700 爆粗）。
 """
 
 import argparse
@@ -123,6 +129,10 @@ def main() -> int:
     parser.add_argument("--hyper-fallback-out", type=Path, help="Optional output patched hyper_font_fallback.xml")
     parser.add_argument("--hyper-fonts-in", type=Path, help="Optional input hyper_fonts.xml")
     parser.add_argument("--hyper-fonts-out", type=Path, help="Optional output patched hyper_fonts.xml")
+    parser.add_argument("--product-customization-in", type=Path, help="Optional input /product/etc/mi_fonts_customization.xml")
+    parser.add_argument("--product-customization-out", type=Path, help="Optional output patched mi_fonts_customization.xml")
+    parser.add_argument("--product-misans-vf-in", type=Path, help="Optional input /product/etc/misans_variable_fonts.xml")
+    parser.add_argument("--product-misans-vf-out", type=Path, help="Optional output patched misans_variable_fonts.xml")
     args = parser.parse_args()
 
     fb_out = patch_xml(args.fallback_in.read_text(encoding="utf-8"), expected_families=5, axis_extra_indent="        ")
@@ -142,6 +152,16 @@ def main() -> int:
         hmf_out = patch_xml(args.hyper_fonts_in.read_text(encoding="utf-8"), expected_families=9, axis_extra_indent="    ")
         args.hyper_fonts_out.write_text(hmf_out, encoding="utf-8")
         print(f"[OK] {args.hyper_fonts_out} (9 PingFang/Roboto families x 11 weights, len={len(hmf_out)})")
+
+    if args.product_customization_in and args.product_customization_out:
+        pc_out = patch_xml(args.product_customization_in.read_text(encoding="utf-8"), expected_families=6, axis_extra_indent="    ")
+        args.product_customization_out.write_text(pc_out, encoding="utf-8")
+        print(f"[OK] {args.product_customization_out} (6 PingFang families x 11 weights, len={len(pc_out)})")
+
+    if args.product_misans_vf_in and args.product_misans_vf_out:
+        pmv_out = patch_xml(args.product_misans_vf_in.read_text(encoding="utf-8"), expected_families=5, axis_extra_indent="    ")
+        args.product_misans_vf_out.write_text(pmv_out, encoding="utf-8")
+        print(f"[OK] {args.product_misans_vf_out} (5 PingFang locale families x 11 weights, len={len(pmv_out)})")
 
     return 0
 

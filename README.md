@@ -25,7 +25,7 @@
 | `dingtalk/` | LSPosed 模块：钉钉防撤回 `1.4-dev`（基于 `kazutoiris/anti-dingtalk-recall` 二次开发，全动态签名定位 + 静默防已读 + 前台保活） | ✅ 源码 |
 | `applinks-opt/` | 全机 App Links 系统级校准脚本（类 iOS Universal Links 直达 + 冲突清理 + 32 项端到端验证） | ✅ 脚本 |
 | `x-article-deeplink-fix/` | 自研 LSPosed 模块：修复 X Android `12.19.x` 缺失 `/{handle}/article/{id}` 与 `/i/article/{id}` 深度链接路由 | ✅ 源码 |
-| `pingfang-font-fix/` | HyperOS 4 EEA 苹方 UI 简（`Fonts-iOS26PingFangUISC`）字重校准与统一纯 XML 映射（`miui/hyper` 四份 XML 补丁 + 开机统一脚本） | ✅ 脚本 |
+| `pingfang-font-fix/` | HyperOS 4 EEA 苹方 UI 简（`Fonts-iOS26PingFangUISC`）一体化校准（6 份系统字体 XML 映射 + `libhwui.so` 伪粗体 1/4 收敛 + OTA 安全开机脚本，直接集成于苹方模块内） | ✅ 脚本 |
 | `gboard-pingfang-fix/` | 自研 LSPosed 模块：将 GboardWu 中文候选词与英文键位统一接管为苹方 Regular（`wght=330`），自动放行 Emoji 与符号 | ✅ 源码 |
 | `AGENTS.md` | 工作区规范（Android 17 / LSPosed v2.2.3 安装与开发避坑指南） | ✅ 规范 |
 | `backup-critical-partitions.sh` | 关键分区备份脚本 | ✅ |
