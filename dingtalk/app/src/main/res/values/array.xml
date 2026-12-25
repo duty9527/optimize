@@ -2,5 +2,6 @@
 <resources>
     <string-array name="module_scope">
         <item>com.alibaba.android.rimet</item>
+        <item>android</item>
     </string-array>
 </resources>

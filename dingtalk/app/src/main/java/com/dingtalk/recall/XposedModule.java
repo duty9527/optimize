@@ -43,6 +43,12 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 public class XposedModule implements IXposedHookLoadPackage {
 
     private static final String TARGET_PACKAGE = "com.alibaba.android.rimet";
+    private static final String TARGET_CHANNEL_PROCESS = TARGET_PACKAGE + ":channel";
+    private static final String UMMS_PROCESS_KILLER =
+            "com.android.server.am.ProcessKillerForUMMS";
+    private static final String UMMS_SKIP_REASON = "anti-recall-protect";
+    private static final int UMMS_PROTECT_MIN_ADJ = 200;
+    private static final long UMMS_LOG_THROTTLE_MS = 60_000L;
     private static final String MESSAGE_IMPL = "com.alibaba.wukong.im.message.MessageImpl";
     private static final String MESSAGE_CACHE = "com.alibaba.wukong.im.message.MessageCache";
     private static final String MESSAGE_CONVERTER = "com.alibaba.wukong.im.message.d";
@@ -91,6 +97,8 @@ public class XposedModule implements IXposedHookLoadPackage {
     };
 
     private static boolean hooksInstalled;
+    private static boolean systemHooksInstalled;
+    private static volatile long lastUmmsSkipLogMs;
     private static volatile String dbRecallColumn = "recall";
     private static volatile String dbShieldColumn = "shieldStatus";
     private static volatile Object messageCacheInstance;
@@ -127,6 +135,11 @@ public class XposedModule implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+        if ("android".equals(lpparam.packageName) && lpparam.appInfo == null) {
+            installSystemServerHooks(lpparam.classLoader);
+            return;
+        }
+
         if (!TARGET_PACKAGE.equals(lpparam.packageName)
                 || !TARGET_PACKAGE.equals(lpparam.processName)) {
             return;
@@ -155,6 +168,132 @@ public class XposedModule implements IXposedHookLoadPackage {
             hookRecallSync(lpparam.classLoader);
             hookKeepAliveService(lpparam.classLoader);
             log("hooks installed for DingTalk " + lpparam.processName);
+        }
+    }
+
+    private static void installSystemServerHooks(ClassLoader classLoader) {
+        synchronized (XposedModule.class) {
+            if (systemHooksInstalled) {
+                return;
+            }
+            Class<?> killerClass = findClass(UMMS_PROCESS_KILLER, classLoader);
+            if (killerClass == null) {
+                log("ProcessKillerForUMMS not found in system_server");
+                return;
+            }
+            systemHooksInstalled = true;
+
+            int commonHooked = 0;
+            int skipHooked = 0;
+            for (Method method : killerClass.getDeclaredMethods()) {
+                if (Modifier.isStatic(method.getModifiers())
+                        || method.isSynthetic()
+                        || method.isBridge()) {
+                    continue;
+                }
+                Class<?>[] params = method.getParameterTypes();
+                if (params.length != 3 || params[2] != int.class) {
+                    continue;
+                }
+                String name = method.getName();
+                if ("getCommonKillSkipReason".equals(name)
+                        && method.getReturnType() == String.class) {
+                    if (hookExactMethod(method, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (shouldProtectFromUmms(
+                                    param.args[0], param.args[1], param.args[2])) {
+                                param.setResult(UMMS_SKIP_REASON);
+                            }
+                        }
+                    })) {
+                        commonHooked++;
+                    }
+                } else if ("shouldSkipKill".equals(name)
+                        && method.getReturnType() == boolean.class) {
+                    if (hookExactMethod(method, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (shouldProtectFromUmms(
+                                    param.args[0], param.args[1], param.args[2])) {
+                                logUmmsSkip(param.args[0], param.args[1], param.args[2]);
+                                param.setResult(Boolean.TRUE);
+                            }
+                        }
+                    })) {
+                        skipHooked++;
+                    }
+                }
+            }
+            log("installed system_server UMMS protection: getCommonKillSkipReason="
+                    + commonHooked + " shouldSkipKill=" + skipHooked);
+        }
+    }
+
+    private static boolean shouldProtectFromUmms(
+            Object entry, Object app, Object minAdjObj) {
+        if (!(minAdjObj instanceof Number)
+                || ((Number) minAdjObj).intValue() < UMMS_PROTECT_MIN_ADJ) {
+            return false;
+        }
+        String procName = getStringFieldQuiet(entry, "processName");
+        if (procName == null) {
+            procName = getStringFieldQuiet(app, "processName");
+        }
+        if (TARGET_PACKAGE.equals(procName) || TARGET_CHANNEL_PROCESS.equals(procName)) {
+            return true;
+        }
+        if (procName == null) {
+            String pkgName = getStringFieldQuiet(entry, "packageName");
+            if (pkgName == null && app != null) {
+                Object appInfo = getObjectFieldQuiet(app, "info");
+                pkgName = getStringFieldQuiet(appInfo, "packageName");
+            }
+            return TARGET_PACKAGE.equals(pkgName);
+        }
+        return false;
+    }
+
+    private static void logUmmsSkip(Object entry, Object app, Object minAdjObj) {
+        long now = System.currentTimeMillis();
+        if (now - lastUmmsSkipLogMs < UMMS_LOG_THROTTLE_MS) {
+            return;
+        }
+        lastUmmsSkipLogMs = now;
+        String procName = getStringFieldQuiet(entry, "processName");
+        if (procName == null) {
+            procName = getStringFieldQuiet(app, "processName");
+        }
+        int desiredAdj = getIntFieldQuiet(entry, "desiredAdj", -1);
+        int realAdj = getIntFieldQuiet(entry, "realAdj", -1);
+        log("exempted " + procName + " from UMMS kill (realAdj=" + realAdj
+                + " desiredAdj=" + desiredAdj + " minAdj=" + minAdjObj + ")");
+    }
+
+    private static Object getObjectFieldQuiet(Object obj, String fieldName) {
+        if (obj == null) {
+            return null;
+        }
+        try {
+            return XposedHelpers.getObjectField(obj, fieldName);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String getStringFieldQuiet(Object obj, String fieldName) {
+        Object val = getObjectFieldQuiet(obj, fieldName);
+        return val instanceof String ? (String) val : null;
+    }
+
+    private static int getIntFieldQuiet(Object obj, String fieldName, int fallback) {
+        if (obj == null) {
+            return fallback;
+        }
+        try {
+            return XposedHelpers.getIntField(obj, fieldName);
+        } catch (Throwable ignored) {
+            return fallback;
         }
     }
 

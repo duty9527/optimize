@@ -108,4 +108,4 @@ ls -ldZ /data/adb/modules/meta-overlayfs/mnt/$MODULE_ID/system /data/adb/modules
 '"
 
 echo ""
-echo "完成：6 份字体 XML 与 libhwui.so 伪粗体收敛补丁已直接集成至 $MODULE_ID。重启设备后生效。"
+echo "完成：6 份字体 XML 与 libhwui.so 伪粗体收敛补丁已直接集成至 ${MODULE_ID}。重启设备后生效。"

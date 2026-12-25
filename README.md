@@ -22,11 +22,12 @@
 | `recents-no-clear/` | 自研 KernelSU 模块：去除 HyperOS 4 多任务底部「全部关闭」按钮 | ✅ 源码 |
 | `enco-x-hyperos/` | 自研 LSPosed 模块：初代 OPPO Enco X 系统级控制适配（蓝牙/妙享/超级岛/设置页） | ✅ 源码 |
 | `pandaer-air-pro-3-hyperos/` | 自研 LSPosed 模块：PANDAER Air Pro 3 系统级控制适配（蓝牙/妙享/超级岛/设置页 + 自定义图标） | ✅ 源码 |
-| `dingtalk/` | LSPosed 模块：钉钉防撤回 `1.4-dev`（基于 `kazutoiris/anti-dingtalk-recall` 二次开发，全动态签名定位 + 静默防已读 + 前台保活） | ✅ 源码 |
+| `dingtalk/` | LSPosed 模块：钉钉防撤回 `1.5-dev`（基于 `kazutoiris/anti-dingtalk-recall` 二次开发，全动态签名定位 + 静默防已读 + 前台保活 + `system_server` UMMS 豁免） | ✅ 源码 |
 | `applinks-opt/` | 全机 App Links 系统级校准脚本（类 iOS Universal Links 直达 + 冲突清理 + 32 项端到端验证） | ✅ 脚本 |
 | `x-article-deeplink-fix/` | 自研 LSPosed 模块：修复 X Android `12.19.x` 缺失 `/{handle}/article/{id}` 与 `/i/article/{id}` 深度链接路由 | ✅ 源码 |
 | `pingfang-font-fix/` | HyperOS 4 EEA 苹方 UI 简（`Fonts-iOS26PingFangUISC`）一体化校准（6 份系统字体 XML 映射 + `libhwui.so` 伪粗体 1/4 收敛 + OTA 安全开机脚本，直接集成于苹方模块内） | ✅ 脚本 |
 | `gboard-pingfang-fix/` | 自研 LSPosed 模块：将 GboardWu 中文候选词与英文键位统一接管为苹方 Regular（`wght=330`），自动放行 Emoji 与符号 | ✅ 源码 |
+| `ios-statusbar-opt/` | 自研 LSPosed 模块：HyperOS 4 类 iPhone 状态栏（状态栏时间苹方 `wght=465` 加粗 + 右侧独立 `5G/4G/5GA` 展示与像素级对齐） | ✅ 源码 |
 | `AGENTS.md` | 工作区规范（Android 17 / LSPosed v2.2.3 安装与开发避坑指南） | ✅ 规范 |
 | `backup-critical-partitions.sh` | 关键分区备份脚本 | ✅ |
 | `backups/` | 分区备份输出目录 | ❌ |

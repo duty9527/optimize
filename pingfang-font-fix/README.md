@@ -23,20 +23,20 @@
      - `/system_ext/etc/{miui_font_fallback.xml,miui_fonts.xml,hyper_font_fallback.xml,hyper_fonts.xml}`
      - `/product/etc/{mi_fonts_customization.xml,misans_variable_fonts.xml}`（Zygote 启动时 `Typeface.loadPreinstalledSystemFontMap()` 经 `MiCustomizedFonts.buildMiCustomizedFonts()` 额外加载，把 `lang="zh-Hans"/"en"/"ja"/"ko"/"zh-Hant"` prepend 到回退链最前且 `dumpsys font` 不可见）
    - 覆盖所有苹方替换字族，写入模块本体与 `meta-overlayfs` 镜像的 `system_ext/etc/` 和 `product/etc/`（`u:object_r:system_file:s0`）。
-   - 移除 `supportedAxes` 透传，采用多轮真机实拍校准后的精准平衡 11 档曲线：
+   - 移除 `supportedAxes` 透传，采用多轮真机实拍校准后的清爽平衡 11 档曲线（方案 B，消除 17sp 微信公众号/大字号正文 `380` 偏粗感，并拉开 `+70` 正文到粗体层级）：
 
 | Android/CSS `weight` | 原小米 `wght` | 校准后 `wght` | 对应层级与效果 |
 | --- | --- | --- | --- |
-| `100` | `150` | **`275`** | Thin（补偿 `330` 以下 1.6x 陡降与 Skia 暗色变细，告别发虚） |
-| `200` | `200` | **`310`** | ExtraLight |
-| `300` | `250` | **`345`** | Light（对齐 iPhone 细体观感，消除与正文的断档） |
-| `350` | `305` | **`365`** | Normal（`mipro-normal`，平滑衔接正文） |
-| `400` | `330` | **`380`** | Regular 正文与副标题（克制饱满，兼顾深浅色模式） |
-| `500` | `380` | **`405`** | Medium（导航栏标题与按钮，轻盈微粗不贴近粗体） |
-| `600` / `700` | `450` | **`435`** | Demibold / Bold（清晰粗体层级，不糊笔） |
-| `800` | `520` | **`450`** | Semibold+（如 `sans-serif-medium + bold` 通知栏标题，克制不臃肿） |
-| `900` | `630` | **`510`** | Heavy- |
-| `950` | `700` | **`600`** | Heavy |
+| `100` | `150` | **`255`** | Thin（远高于原版发虚的 `150`，告别细字断笔） |
+| `200` | `200` | **`285`** | ExtraLight |
+| `300` | `250` | **`315`** | Light（清秀细体，与正文衔接自然） |
+| `350` | `305` | **`330`** | Normal（`mipro-normal`，对齐原厂 Regular） |
+| `400` | `330` | **`345`** | Regular 正文与副标题（微补 +15，总墨量仍比 Noto Regular 高 +8%，17sp 白底正文清爽不偏粗） |
+| `500` | `380` | **`380`** | Medium（回归原厂苹方 Medium，导航栏标题与按钮恰到好处） |
+| `600` / `700` | `450` | **`415`** | Demibold / Bold（与正文拉开 `+70` 清晰层级，克制不糊笔） |
+| `800` | `520` | **`440`** | Semibold+（如 `sans-serif-medium + bold` 通知栏标题，克制不臃肿） |
+| `900` | `630` | **`500`** | Heavy- |
+| `950` | `700` | **`585`** | Heavy |
 
 2. **`libhwui.so` 伪粗体膨胀收敛至 1/4（[`patch_libhwui.py`](patch_libhwui.py)）**
    - 目标：`/system/lib64/libhwui.so`（HyperOS `4.0.8.0.XOCEUXM`，`17459448` bytes，原版 SHA-256 `ca60010fa0a081b7385998e50cfd761d468620d8811da05661a1f592b49a5734`）。
