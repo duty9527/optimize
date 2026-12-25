@@ -4,9 +4,9 @@
   - /system_ext/etc/{miui_font_fallback.xml, miui_fonts.xml, hyper_font_fallback.xml, hyper_fonts.xml}
   - /product/etc/{mi_fonts_customization.xml, misans_variable_fonts.xml}
 中的苹方 UI 简（Fonts-iOS26PingFangUISC，MiSans 坐标系 wght 150-700）相关字族
-统一修补为对齐 iPhone 实拍观感的清爽平衡 11 档映射（方案 B）：
-  100→255, 200→285, 300→315, 350→330, 400→345, 500→380,
-  600/700→415, 800→440, 900→500, 950→585
+统一修补为对照 macOS iPhone Mirroring 同屏实测校准的 11 档映射（方案 B+）：
+  100→255, 200→285, 300→315, 350→335, 400→360, 500→390,
+  600/700→425, 800→455, 900→510, 950→590
 关键点：Zygote 启动时 Typeface.loadPreinstalledSystemFontMap() 会调用
 MiCustomizedFonts.buildMiCustomizedFonts() 追加解析 /product/etc/mi_fonts_customization.xml
 与 /product/etc/misans_variable_fonts.xml（prepend lang="zh-Hans"/"en"/"ja"/"ko"/"zh-Hant"），
@@ -24,14 +24,14 @@ WEIGHTS = [
     ("100", "255"),
     ("200", "285"),
     ("300", "315"),
-    ("350", "330"),
-    ("400", "345"),
-    ("500", "380"),
-    ("600", "415"),
-    ("700", "415"),
-    ("800", "440"),
-    ("900", "500"),
-    ("950", "585"),
+    ("350", "335"),
+    ("400", "360"),
+    ("500", "390"),
+    ("600", "425"),
+    ("700", "425"),
+    ("800", "455"),
+    ("900", "510"),
+    ("950", "590"),
 ]
 
 # 所有指向 35.2MB 苹方 UI 简 VF（含占位 MiSansVF_Overlay.ttf）的字体文件

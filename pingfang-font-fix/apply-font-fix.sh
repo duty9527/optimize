@@ -2,14 +2,15 @@
 # 小米 15 (dada / Android 17 / HyperOS 4 EEA) 苹方 UI 简字重与伪粗体一体化校准
 # 直接集成至现有的 KernelSU 模块 Fonts-iOS26PingFangUISC：
 #   1. 修补 /system_ext/etc (4 份) + /product/etc (2 份) 共 6 份系统字体 XML 映射
-#   2. 修补 /system/lib64/libhwui.so 伪粗体膨胀系数 (FT_Outline_Embolden /34 -> /136, 1/4)
+#   2. 修补 /system/lib64/libhwui.so：伪粗体膨胀收敛 (FT_Outline_Embolden /34 -> /68, 1/2)
+#      + 修复 Typeface::createFromFamilies 读取 XML 字重 (防止 wght<400 触发 Minikin /100 分桶回落至 300/315)
 #   3. 部署 post-fs-data.sh（含 libhwui.so OTA 自动剥离防卡机守卫 + 纯 XML 路径统一）
 set -euo pipefail
 
 export ADB_LIBUSB=1
 DIR="$(cd "$(dirname "$0")" && pwd)"
 MODULE_ID="${MODULE_ID:-Fonts-iOS26PingFangUISC}"
-FAKEBOLD_SHIFT="${FAKEBOLD_SHIFT:-6}"
+FAKEBOLD_SHIFT="${FAKEBOLD_SHIFT:-5}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -96,7 +97,7 @@ echo ""
 echo "=== 3. 执行开机校验脚本并核验 SELinux 上下文与双目录哈希 ==="
 adb shell "su -c '
 set -e
-sh /data/adb/modules/$MODULE_ID/post-fs-data.sh
+LIVE_APPLY=1 sh /data/adb/modules/$MODULE_ID/post-fs-data.sh
 settings put global is_default_font 2
 
 echo \"is_default_font=\$(settings get global is_default_font)\"

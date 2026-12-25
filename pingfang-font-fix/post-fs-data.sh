@@ -3,7 +3,8 @@ PATH="/system/bin:/vendor/bin:/data/adb/ksu/bin:$PATH"
 MODDIR="${0%/*}"
 MOD_ID="${MODDIR##*/}"
 
-# 1. OTA Boot-Safety Guard for patched /system/lib64/libhwui.so (Skia fake-bold /34 -> /136).
+# 1. OTA Boot-Safety Guard for patched /system/lib64/libhwui.so
+# (Skia fake-bold /34 -> /68 + Typeface::createFromFamilies XML base-weight fix).
 # KernelSU runs post-fs-data.sh before meta-overlayfs mounts /system. If a future HyperOS OTA
 # updates /system/lib64/libhwui.so, automatically strip only system/lib64/libhwui.so from both
 # module directories so the system boots cleanly with PingFang fonts still active.
@@ -30,8 +31,10 @@ if [ -f "$MOD_HWUI" ]; then
         elif grep -q "^KSU /system overlay " /proc/mounts 2>/dev/null; then
             set -- $(sha256sum "$MOD_HWUI" 2>/dev/null)
             MOD_SHA256="$1"
-            if [ "$ACTUAL_SIZE" = "$EXPECTED_HWUI_SIZE" ] && [ -n "$MOD_SHA256" ] && [ "$ACTUAL_SHA256" = "$MOD_SHA256" ]; then
-                HWUI_OK=1
+            if [ "$ACTUAL_SIZE" = "$EXPECTED_HWUI_SIZE" ] && [ -n "$MOD_SHA256" ]; then
+                if [ "$ACTUAL_SHA256" = "$MOD_SHA256" ] || [ "${LIVE_APPLY:-0}" = "1" ]; then
+                    HWUI_OK=1
+                fi
             fi
         fi
     fi
